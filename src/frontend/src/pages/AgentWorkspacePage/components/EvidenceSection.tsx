@@ -198,9 +198,24 @@ export function EvidenceSection({
   const { summaryCards, sourceRows, confidenceLabel, freshnessLabel } =
     section.data;
   const freshnessItems = section.data.freshnessItems;
+  const showPartialFailureWarning =
+    fallbackRun?.status?.toLowerCase() === "failed";
 
   return (
     <section className="space-y-3 text-xs" data-testid="evidence-section">
+      {showPartialFailureWarning ? (
+        <div
+          className="rounded-lg border px-3 py-2 text-[12px]"
+          style={{
+            borderColor: theme.warningBorder,
+            color: theme.warning,
+            backgroundColor: theme.surface,
+          }}
+          data-testid="evidence-section-partial-failure-warning"
+        >
+          Run failed after collecting partial observations.
+        </div>
+      ) : null}
       <article
         className="rounded-lg border p-4"
         style={{
