@@ -7099,7 +7099,7 @@ async def test_workspace_build_queue_streamed_delta_suppresses_anonymous_synthet
     assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
 
 
-async def test_workspace_build_queue_data_result_with_raw_tool_metadata_still_completes(
+async def test_workspace_build_queue_data_result_with_raw_tool_metadata_stays_trace_only(
     async_session: AsyncSession,
     workspace_run: WorkspaceRun,
 ) -> None:
@@ -7116,9 +7116,13 @@ async def test_workspace_build_queue_data_result_with_raw_tool_metadata_still_co
     )
 
     message_events = [envelope for envelope in envelopes if envelope["event"].startswith("message.")]
-    assert [envelope["event"] for envelope in message_events] == ["message.created", "message.completed"]
-    assert message_events[0]["payload"]["text"] == "final answer"
-    assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
+    assert message_events == []
+    assert any(
+        envelope["event"] == "trace.event.created"
+        and envelope["payload"]["payload"].get("source_event") in {"add_message", "workspace_build_stream"}
+        for envelope in envelopes
+    )
+    assert envelopes[-1]["payload"]["payload"]["status"] == "FAILED"
 
 
 async def test_workspace_build_queue_add_message_chunk_text_completes_run(
@@ -7707,6 +7711,15 @@ async def test_workspace_build_queue_end_vertex_output_parser_requires_terminal_
 
 def test_workspace_vertex_text_allows_benign_security_vocabulary() -> None:
     assert WorkspaceRunService._safe_vertex_text_can_be_visible("Reset your password and keep the secret safe.")
+
+
+def test_workspace_prompt_echo_detection_does_not_suppress_short_prompt_substrings() -> None:
+    assert not WorkspaceRunService._is_prompt_echo_text("Yes, I can help with that.", "yes")
+
+
+def test_workspace_prompt_echo_detection_suppresses_full_long_prompt_echo() -> None:
+    prompt = "Remember this test value using Workspace Memory Probe: memory_key = memory_smoke_code"
+    assert WorkspaceRunService._is_prompt_echo_text(f"{prompt}\nReply with the tool result only.", prompt)
 
 
 async def test_workspace_build_queue_add_message_and_end_vertex_same_text_deduplicates_assistant_row(

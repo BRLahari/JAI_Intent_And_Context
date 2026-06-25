@@ -6518,7 +6518,7 @@ class WorkspaceRunService:
                 if event_type == "token":
                     envelope = WorkspaceRunService._build_message_delta_envelope(run, raw_data)
                     if envelope is not None:
-                        WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope)
+                        WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope, prompt_text)
                         yield envelope
                 elif event_type == "add_message":
                     if WorkspaceRunService._is_duplicate_prompt_build_message(data, prompt_text):
@@ -6534,7 +6534,7 @@ class WorkspaceRunService:
                         emitted_message_ids=emitted_message_ids,
                         state=state,
                     ):
-                        WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope)
+                        WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope, prompt_text)
                         yield envelope
                 elif event_type in {"end_vertex", "vertex.end", "vertex.completed", "endVertex"}:
                     inline_custom_error = await WorkspaceRunService._map_inline_custom_component_end_vertex_error(
@@ -6573,7 +6573,7 @@ class WorkspaceRunService:
                         emitted_message_ids=emitted_message_ids,
                         state=state,
                     ):
-                        WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope)
+                        WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope, prompt_text)
                         yield envelope
                 elif event_type == "remove_message":
                     envelope = WorkspaceRunService._build_message_removed_envelope(run, data)
@@ -6819,8 +6819,16 @@ class WorkspaceRunService:
         session: AsyncSession, run: WorkspaceRun, prompt_text: str | None
     ) -> str | None:
         prompt = prompt_text or ""
+        normalized_prompt = prompt.lower()
+        if "memory_key" not in normalized_prompt and "workspace memory" not in normalized_prompt:
+            return None
         key_match = re.search(r"memory_key\s*=\s*([A-Za-z0-9_.:-]+)", prompt)
         wanted_key = key_match.group(1) if key_match else None
+        is_retrieve_prompt = "retriev" in normalized_prompt or "recall" in normalized_prompt
+        is_write_prompt = any(token in normalized_prompt for token in ("store", "write", "update"))
+        if not is_retrieve_prompt and not is_write_prompt and "clear" not in normalized_prompt:
+            return None
+        turn_started_at = WorkspaceRunService._normalize_datetime(run.updated_at or run.started_at or run.created_at)
         stmt = (
             select(WorkspaceMemoryEntry)
             .where(WorkspaceMemoryEntry.run_id == run.id)
@@ -6834,11 +6842,16 @@ class WorkspaceRunService:
             key = WorkspaceRunService._short_workspace_summary(entry.key, fallback="memory")
             op = (entry.operation or "").strip().lower()
             restricted = WorkspaceRunService._memory_entry_is_restricted(entry)
-            if "retriev" in prompt.lower() or op in {"retrieve", "read"}:
+            entry_created_at = WorkspaceRunService._normalize_datetime(entry.created_at)
+            if is_retrieve_prompt or op in {"retrieve", "read"}:
                 value = "" if restricted else f"={entry.value}"
                 return f"MEM_RECALLED: {key}{value}\nCompany data used: no."
             if op in {"delete", "clear"}:
+                if entry_created_at < turn_started_at:
+                    continue
                 return f"MEM_CLEARED: {key}\nCompany data used: no."
+            if entry_created_at < turn_started_at:
+                continue
             value = "" if restricted else f"={entry.value}"
             return f"MEM_STORED: {key}{value}\nCompany data used: no."
         return None
@@ -6949,6 +6962,11 @@ class WorkspaceRunService:
         return False
 
     @staticmethod
+    def _has_explicit_stream_delta(data: dict[str, Any]) -> bool:
+        """Return whether an add_message payload is a stream chunk, not a final text/content update."""
+        return any(isinstance(data.get(key), str) and data.get(key).strip() for key in ("delta", "chunk", "token"))
+
+    @staticmethod
     def _is_duplicate_prompt_build_message(data: dict[str, Any], prompt_text: str | None) -> bool:
         """Return whether an add_message build event repeats the already-persisted user prompt."""
         if prompt_text is None or not WorkspaceRunService._is_user_build_message(data):
@@ -7027,7 +7045,7 @@ class WorkspaceRunService:
         build_message_id = WorkspaceRunService._message_id_from_build_data(data)
         if build_message_id is not None and build_message_id in emitted_message_ids:
             return
-        if build_message_id is not None and WorkspaceRunService._extract_text_delta(data, include_nested=False):
+        if build_message_id is not None and WorkspaceRunService._has_explicit_stream_delta(data):
             delta_envelope = WorkspaceRunService._build_message_delta_envelope(run, data)
             if delta_envelope is not None:
                 yield delta_envelope
@@ -7571,7 +7589,7 @@ class WorkspaceRunService:
             return False
         if candidate == prompt:
             return True
-        if prompt in candidate:
+        if prompt in candidate and len(prompt) > _WORKSPACE_PROMPT_ECHO_MIN_SUBSTRING_LENGTH:
             return True
         if candidate in prompt and len(candidate) > _WORKSPACE_PROMPT_ECHO_MIN_SUBSTRING_LENGTH:
             return True
@@ -8431,7 +8449,11 @@ class WorkspaceRunService:
             return safe_result_output_text
 
         data = value.get("data")
-        if isinstance(data, dict):
+        if (
+            isinstance(data, dict)
+            and not WorkspaceRunService._payload_looks_non_conversation(data)
+            and not WorkspaceRunService._payload_marked_raw_debug_internal(data)
+        ):
             for key in ("result", "output"):
                 field_value = data.get(key)
                 if isinstance(field_value, str) and field_value.strip():
