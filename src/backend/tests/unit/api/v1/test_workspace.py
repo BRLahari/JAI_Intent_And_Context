@@ -7606,9 +7606,13 @@ async def test_workspace_build_queue_partial_synthetic_result_allows_later_compl
 
     assert [envelope["event"] for envelope in envelopes if envelope["event"].startswith("message.")] == [
         "message.created",
-        "message.created",
         "message.completed",
     ]
+    assert any(
+        envelope["event"] == "trace.event.created"
+        and envelope["payload"].get("summary") == "Build add_message partial agent step captured as trace"
+        for envelope in envelopes
+    )
     assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
     persisted = await async_session.get(MessageTable, message_id)
     assert persisted is not None
@@ -9021,6 +9025,36 @@ async def test_workspace_build_queue_token_only_turn_persists_canonical_assistan
     assert persisted.session_metadata["source"] == "token_stream"
 
 
+async def test_workspace_build_queue_partial_synthetic_only_does_not_complete_run(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {
+                "event": "add_message",
+                "data": {
+                    "id": str(uuid4()),
+                    "data": {"result": "Partial answer"},
+                    "properties": {"state": "partial"},
+                },
+            },
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    assert not [envelope for envelope in envelopes if envelope["event"].startswith("message.")]
+    assert any(
+        envelope["event"] == "trace.event.created"
+        and envelope["payload"].get("summary") == "Build add_message partial agent step captured as trace"
+        for envelope in envelopes
+    )
+    assert any(envelope["event"] == "workspace.error" for envelope in envelopes)
+    assert envelopes[-1]["payload"]["payload"]["status"] == "FAILED"
+
+
 async def test_workspace_build_queue_end_vertex_marker_without_turn_context_uses_legacy_visible_path(
     async_session: AsyncSession,
     workspace_run: WorkspaceRun,
@@ -9290,6 +9324,37 @@ def test_workspace_safe_tool_result_state_deduplicates_canonical_candidates() ->
     assert state.safe_tool_result_texts == ["SMOKE_POLICY_ALLOWED: access granted"]
     assert state.policy_result_texts == ["SMOKE_POLICY_ALLOWED: access granted"]
     assert payload not in state.safe_tool_result_texts
+
+
+def test_workspace_tool_result_content_field_formats_canonical_plain_text() -> None:
+    candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(
+        {"role": "tool", "content": "SMOKE_POLICY_ALLOWED: content granted", "evidence_scheduled": False}
+    )
+
+    assert candidate is not None
+    assert WorkspaceRunService._format_workspace_assistant_candidate(candidate) == (
+        "SMOKE_POLICY_ALLOWED: content granted\nCompany data used: no."
+    )
+
+
+def test_workspace_tool_result_generic_ok_false_error_is_not_policy_denial_candidate() -> None:
+    candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(
+        {"ok": False, "error": {"message": "connection failed"}}
+    )
+
+    assert candidate is None
+
+
+def test_workspace_candidate_preserves_company_suffix_without_period() -> None:
+    candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(
+        "SMOKE_POLICY_ALLOWED: already suffixed\nCompany data used: yes"
+    )
+
+    assert candidate is not None
+    assert (
+        WorkspaceRunService._format_workspace_assistant_candidate(candidate)
+        == "SMOKE_POLICY_ALLOWED: already suffixed\nCompany data used: yes"
+    )
 
 
 def test_workspace_raw_json_control_payload_is_not_visible_candidate() -> None:

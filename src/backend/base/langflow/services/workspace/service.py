@@ -7421,7 +7421,7 @@ class WorkspaceRunService:
     @staticmethod
     def _format_workspace_assistant_candidate(candidate: WorkspaceAssistantCandidate) -> str:
         stripped = candidate.text.strip()[:10000]
-        if re.search(r"(?im)^\s*Company data used:\s*(yes|no)\.\s*$", stripped):
+        if re.search(r"(?im)^\s*Company data used:\s*(yes|no)\.?\s*$", stripped):
             return stripped
         company_data_used = candidate.company_data_used
         if company_data_used is None and (
@@ -7742,7 +7742,17 @@ class WorkspaceRunService:
                     and synthetic_state in {None, "complete", "completed", "done", "final"}
                 )
                 if is_partial_synthetic and actor == "assistant":
-                    yield WorkspaceRunService._build_message_stream_envelope("message.created", run, message)
+                    WorkspaceRunService._mark_workspace_hidden_message(message)
+                    session.add(message)
+                    raw_event = await WorkspaceRunService._append_raw_build_trace_event(
+                        session,
+                        run,
+                        source_event="add_message",
+                        payload=WorkspaceRunService._trace_payload_from_message(message, data),
+                        summary="Build add_message partial agent step captured as trace",
+                    )
+                    await session.commit()
+                    yield WorkspaceRunService._build_run_event_stream_envelope(raw_event)
                     return
                 emitted_message_ids.add(message.id)
                 if build_message_id is not None:
@@ -8983,6 +8993,18 @@ class WorkspaceRunService:
                         return False
             return None
 
+        def denial_signal(payload: dict[str, Any]) -> bool:
+            for key in ("policy_denied", "policyDenied", "denied", "is_denied", "isDenied"):
+                raw = payload.get(key)
+                if isinstance(raw, bool) and raw:
+                    return True
+                if isinstance(raw, str) and raw.strip().lower() in {"true", "1", "yes", "policy_denied"}:
+                    return True
+            marker = " ".join(
+                str(payload.get(key) or "") for key in ("source", "type", "category", "name", "outcome", "status")
+            ).lower()
+            return any(token in marker for token in ("policy_denial", "policy_denied", "guardrail_denied"))
+
         def safe_text(text: str, *, outcome: Literal["success", "policy_denied"] = "success") -> str | None:
             stripped = WorkspaceRunService._redact_renderable_text_field("text", text).strip()[:10000]
             if not stripped or not WorkspaceRunService._safe_workspace_visible_text_can_be_visible(stripped):
@@ -9060,7 +9082,10 @@ class WorkspaceRunService:
                 return None
             local_company = company_signal(item)
             company = local_company if local_company is not None else inherited_company
-            outcome: Literal["success", "policy_denied"] = "policy_denied" if item.get("ok") is False else "success"
+            is_denial = "SMOKE_POLICY_DENIED" in str(item) or denial_signal(item)
+            outcome: Literal["success", "policy_denied"] = (
+                "policy_denied" if item.get("ok") is False and is_denial else "success"
+            )
             if outcome == "policy_denied":
                 error = item.get("error")
                 if isinstance(error, dict):
@@ -9081,6 +9106,7 @@ class WorkspaceRunService:
                 "assistantText",
                 "message",
                 "text",
+                "content",
                 "result",
                 "output",
                 "data",
