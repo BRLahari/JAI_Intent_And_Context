@@ -17,6 +17,7 @@ type WorkspaceTestMessage = Omit<
   "files" | "properties" | "sessionMetadata"
 > &
   ConversationMessage;
+
 import { TEST_SNOWFLAKE_TOOL_CARD } from "../__fixtures__/diagnosticFixtures";
 import AgentWorkspacePage from "../index";
 
