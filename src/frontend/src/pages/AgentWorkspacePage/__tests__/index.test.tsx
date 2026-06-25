@@ -9608,11 +9608,26 @@ describe("AgentWorkspacePage", () => {
           buildSharedSession("persisted-1", "Persisted shared session", {
             runId: "run-persisted-1",
             isLocalShell: false,
+            status: "RUNNING",
           }),
         ],
         nextCursor: null,
       },
     });
+    mockUseGetWorkspaceRunDetail.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId === "run-persisted-1" && options?.enabled !== false
+            ? buildWorkspaceRunDetail({
+                id: "run-persisted-1",
+                status: "RUNNING",
+                display: { statusText: "RUNNING" },
+              })
+            : undefined,
+        isLoading: false,
+        refetch: mockRefetchWorkspaceRunDetail,
+      }),
+    );
 
     render(<AgentWorkspacePage />);
 
@@ -10712,11 +10727,26 @@ describe("AgentWorkspacePage", () => {
           buildSharedSession("persisted-1", "Persisted shared session", {
             runId: "run-persisted-1",
             isLocalShell: false,
+            status: "RUNNING",
           }),
         ],
         nextCursor: null,
       },
     });
+    mockUseGetWorkspaceRunDetail.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId === "run-persisted-1" && options?.enabled !== false
+            ? buildWorkspaceRunDetail({
+                id: "run-persisted-1",
+                status: "RUNNING",
+                display: { statusText: "RUNNING" },
+              })
+            : undefined,
+        isLoading: false,
+        refetch: mockRefetchWorkspaceRunDetail,
+      }),
+    );
 
     render(<AgentWorkspacePage />);
 
