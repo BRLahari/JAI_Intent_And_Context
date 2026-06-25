@@ -1251,8 +1251,8 @@ async def test_process_agent_events_promotes_safe_tool_outputs_without_agent_fin
     ("tool_output", "tool_input"),
     [
         ({"raw": {"payload": "hidden"}}, {"query": "do not promote me"}),
-        (None, "SMOKE_POLICY_ALLOWED: yes\nCompany data used: no."),
-        ({"raw": {"payload": "hidden"}}, "SMOKE_POLICY_DENIED: yes\nCompany data used: no."),
+        (None, {"query": "SMOKE_POLICY_ALLOWED: yes\nCompany data used: no."}),
+        ({"raw": {"payload": "hidden"}}, {"query": "SMOKE_POLICY_DENIED: yes\nCompany data used: no."}),
     ],
 )
 @pytest.mark.asyncio
