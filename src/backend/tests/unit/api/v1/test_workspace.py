@@ -9326,6 +9326,49 @@ def test_workspace_safe_tool_result_state_deduplicates_canonical_candidates() ->
     assert payload not in state.safe_tool_result_texts
 
 
+def test_workspace_markerless_structured_denial_candidate_is_remembered() -> None:
+    state = WorkspaceBuildStreamState()
+    candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(
+        {"ok": False, "denied": True, "error": {"message": "Access blocked"}}
+    )
+
+    assert candidate is not None
+    assert candidate.outcome == "policy_denied"
+    WorkspaceRunService._remember_safe_tool_result(state, candidate)
+
+    assert state.safe_tool_result_candidates == [candidate]
+    assert WorkspaceRunService._format_workspace_assistant_candidate(candidate) == (
+        "Access blocked\nCompany data used: no."
+    )
+
+
+def test_workspace_structured_denial_prefers_marked_message_over_generic_error() -> None:
+    candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(
+        {
+            "ok": False,
+            "denied": True,
+            "message": "SMOKE_POLICY_DENIED: blocked by policy",
+            "error": {"message": "connection failed"},
+        }
+    )
+
+    assert candidate is not None
+    assert candidate.outcome == "policy_denied"
+    assert candidate.text == "SMOKE_POLICY_DENIED: blocked by policy"
+
+
+def test_workspace_plain_policy_allow_marker_defaults_company_data_no() -> None:
+    candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(
+        "SMOKE_POLICY_ALLOWED: policy-only validation"
+    )
+
+    assert candidate is not None
+    assert candidate.company_data_used is None
+    assert WorkspaceRunService._format_workspace_assistant_candidate(candidate) == (
+        "SMOKE_POLICY_ALLOWED: policy-only validation\nCompany data used: no."
+    )
+
+
 def test_workspace_tool_result_content_field_formats_canonical_plain_text() -> None:
     candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(
         {"role": "tool", "content": "SMOKE_POLICY_ALLOWED: content granted", "evidence_scheduled": False}

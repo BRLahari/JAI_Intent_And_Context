@@ -6936,7 +6936,7 @@ class WorkspaceRunService:
         text = candidate.text.strip()[:10000]
         if not text or not WorkspaceRunService._safe_workspace_visible_text_can_be_visible(text):
             return
-        if not WorkspaceRunService._text_contains_safe_workspace_marker(text):
+        if candidate.outcome != "policy_denied" and not WorkspaceRunService._text_contains_safe_workspace_marker(text):
             return
         candidate = WorkspaceAssistantCandidate(
             text=text,
@@ -7425,7 +7425,7 @@ class WorkspaceRunService:
             return stripped
         company_data_used = candidate.company_data_used
         if company_data_used is None and (
-            any(marker in stripped for marker in ("MEM_STORED", "MEM_RECALLED", "MEM_CLEARED"))
+            any(marker in stripped for marker in ("MEM_STORED", "MEM_RECALLED", "MEM_CLEARED", "SMOKE_POLICY_ALLOWED"))
             or candidate.outcome == "policy_denied"
         ):
             company_data_used = False
@@ -9082,23 +9082,10 @@ class WorkspaceRunService:
                 return None
             local_company = company_signal(item)
             company = local_company if local_company is not None else inherited_company
-            is_denial = "SMOKE_POLICY_DENIED" in str(item) or denial_signal(item)
+            is_denial = denial_signal(item)
             outcome: Literal["success", "policy_denied"] = (
                 "policy_denied" if item.get("ok") is False and is_denial else "success"
             )
-            if outcome == "policy_denied":
-                error = item.get("error")
-                if isinstance(error, dict):
-                    for key in ("message", "detail"):
-                        text_value = error.get(key)
-                        if isinstance(text_value, str):
-                            text = safe_text(text_value, outcome="policy_denied")
-                            if text is not None:
-                                return WorkspaceAssistantCandidate(
-                                    text=text,
-                                    company_data_used=company if company is not None else False,
-                                    outcome="policy_denied",
-                                )
             for key in (
                 "final_answer",
                 "finalAnswer",
@@ -9128,7 +9115,16 @@ class WorkspaceRunService:
             error = item.get("error")
             if isinstance(error, dict):
                 for key in ("message", "detail"):
-                    candidate = extract(error.get(key), company)
+                    error_value = error.get(key)
+                    if isinstance(error_value, str):
+                        text = safe_text(error_value, outcome=outcome)
+                        if text is not None:
+                            return WorkspaceAssistantCandidate(
+                                text=text,
+                                company_data_used=company if company is not None else False,
+                                outcome="policy_denied" if "SMOKE_POLICY_DENIED" in text else outcome,
+                            )
+                    candidate = extract(error_value, company)
                     if candidate is not None:
                         return WorkspaceAssistantCandidate(
                             text=candidate.text,
