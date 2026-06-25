@@ -5276,6 +5276,20 @@ async def test_workspace_build_queue_object_token_payload_does_not_emit_json_lik
     assert '["unexpected", "list"]' not in deltas
 
 
+def test_workspace_extract_text_delta_only_inspects_direct_and_content_dict_text() -> None:
+    assert WorkspaceRunService._extract_text_delta("token") == "token"
+    assert WorkspaceRunService._extract_text_delta("") is None
+    assert WorkspaceRunService._extract_text_delta(["token"]) is None
+    assert WorkspaceRunService._extract_text_delta({"delta": "direct", "content": {"text": "nested"}}) == "direct"
+    assert WorkspaceRunService._extract_text_delta({"content": {"text": "nested"}}) == "nested"
+    assert WorkspaceRunService._extract_text_delta({"content": "direct content"}) == "direct content"
+    assert WorkspaceRunService._extract_text_delta({"delta": {"text": "ignored nested delta"}}) is None
+    assert WorkspaceRunService._extract_text_delta({"chunk": {"text": "ignored nested chunk"}}) is None
+    assert WorkspaceRunService._extract_text_delta({"token": {"text": "ignored nested token"}}) is None
+    assert WorkspaceRunService._extract_text_delta({"message": {"text": "ignored nested message"}}) is None
+    assert WorkspaceRunService._extract_text_delta({"content": {"text": ["ignored list token"]}}) is None
+
+
 def test_workspace_add_message_nested_control_text_stays_trace_only(workspace_run: WorkspaceRun) -> None:
     data = {"message": {"text": "agent step text"}, "properties": {"state": "complete"}}
 
