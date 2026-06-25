@@ -1544,6 +1544,98 @@ async def test_workspace_guardrails_and_evidence_runtime_writers_round_trip_thro
     assert evidence["sources"][0]["metadata"] == {"sequence": 1}
 
 
+async def test_diagnostic_events_do_not_create_assistant_messages(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    visible_assistant_text = "Visible assistant text comes from persisted message APIs"
+    persisted_assistant = MessageTable(
+        flow_id=workspace_run.flow_id,
+        session_id=workspace_run.session_id,
+        sender="Machine",
+        sender_name="Revenue agent",
+        text=visible_assistant_text,
+        category="message",
+        timestamp=datetime(2026, 1, 1, 12, 5, tzinfo=timezone.utc),
+        session_metadata={"workspace_run_id": str(workspace_run.id)},
+    )
+    async_session.add(persisted_assistant)
+    await async_session.commit()
+
+    assistant_count_before = (
+        await async_session.exec(
+            select(func.count())
+            .select_from(MessageTable)
+            .where(MessageTable.flow_id == workspace_run.flow_id)
+            .where(MessageTable.session_id == workspace_run.session_id)
+            .where(MessageTable.sender == "Machine")
+        )
+    ).one()
+
+    await WorkspaceRunService.record_guardrail_decision(
+        async_session,
+        current_user,
+        workspace_run.id,
+        tool_name="sql_guard",
+        status="pass",
+        message="Diagnostic guardrail text must stay out of the chat",
+        policy_name="Policies",
+        metadata={"diagnosticText": "guardrail diagnostic assistant-looking text"},
+    )
+    await WorkspaceRunService.record_evidence_source(
+        async_session,
+        current_user,
+        workspace_run.id,
+        source_type="table",
+        name="Diagnostic evidence source must stay out of the chat",
+        metadata={"diagnosticText": "evidence diagnostic assistant-looking text"},
+    )
+    await WorkspaceRunService.record_memory_entry(
+        async_session,
+        current_user,
+        workspace_run.id,
+        scope="run",
+        key="diagnostic_memory",
+        value="Diagnostic memory value must stay out of the chat",
+        operation="store",
+        reason="memory diagnostic assistant-looking text",
+    )
+
+    assistant_messages = (
+        await async_session.exec(
+            select(MessageTable)
+            .where(MessageTable.flow_id == workspace_run.flow_id)
+            .where(MessageTable.session_id == workspace_run.session_id)
+            .where(MessageTable.sender == "Machine")
+        )
+    ).all()
+    run_events = (
+        await async_session.exec(
+            select(WorkspaceRunEvent.event_type)
+            .where(WorkspaceRunEvent.run_id == workspace_run.id)
+            .order_by(WorkspaceRunEvent.sequence)
+        )
+    ).all()
+
+    assert len(assistant_messages) == assistant_count_before
+    assert [message.text for message in assistant_messages] == [visible_assistant_text]
+    assert run_events == [
+        "guardrail.check.updated",
+        "evidence.source.created",
+        "memory.entry.created",
+    ]
+
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    response = TestClient(app).get(
+        f"/api/v1/workspace/runs/{workspace_run.id}/messages",
+        headers=_workspace_auth_headers(),
+    )
+
+    assert response.status_code == 200
+    assert _workspace_message_texts(response.json()) == [visible_assistant_text]
+
+
 async def test_workspace_evidence_api_returns_empty_success_state_for_memory_only_run(
     async_session: AsyncSession,
     current_user: User,
