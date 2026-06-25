@@ -7005,7 +7005,7 @@ async def test_workspace_memory_fallback_creates_assistant_message(
         workspace_run,
         [{"event": "end", "data": {}}],
         current_user=current_user,
-        since_message_id_or_timestamp=user_message.timestamp,
+        since_message_id_or_timestamp=user_message,
     )
 
     message_events = [envelope for envelope in envelopes if envelope["event"].startswith("message.")]
@@ -7034,6 +7034,7 @@ async def test_workspace_memory_fallback_existing_assistant_prevents_duplication
     workspace_run: WorkspaceRun,
     current_user: User,
 ) -> None:
+    user_timestamp = datetime(2026, 1, 1, 12, 1, tzinfo=timezone.utc)
     user_message = MessageTable(
         text="store memory_key=memory_smoke_code",
         sender="User",
@@ -7043,6 +7044,7 @@ async def test_workspace_memory_fallback_existing_assistant_prevents_duplication
         content_blocks=[],
         category="message",
         session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
+        timestamp=user_timestamp,
     )
     assistant_message = MessageTable(
         text="Real assistant answer",
@@ -7053,6 +7055,7 @@ async def test_workspace_memory_fallback_existing_assistant_prevents_duplication
         content_blocks=[],
         category="message",
         session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
+        timestamp=user_timestamp + timedelta(seconds=1),
     )
     memory_entry = WorkspaceMemoryEntry(
         run_id=workspace_run.id,
@@ -7060,14 +7063,61 @@ async def test_workspace_memory_fallback_existing_assistant_prevents_duplication
         key="memory_smoke_code",
         value="ORCHID-731",
         operation="write",
+        created_at=user_timestamp + timedelta(seconds=2),
     )
     await _persist(async_session, user_message, assistant_message, memory_entry)
 
     text = await WorkspaceRunService._build_safe_memory_fallback_message(
-        async_session, current_user, workspace_run, user_message.timestamp
+        async_session, current_user, workspace_run, user_message
     )
 
     assert text is None
+
+
+async def test_workspace_memory_fallback_ignores_prior_turn_assistant_message(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+    current_user: User,
+) -> None:
+    previous_timestamp = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+    user_timestamp = previous_timestamp + timedelta(minutes=1)
+    previous_assistant = MessageTable(
+        text="Earlier assistant answer",
+        sender="Machine",
+        sender_name="AI",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+        session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
+        timestamp=previous_timestamp,
+    )
+    user_message = MessageTable(
+        text="store memory_key=memory_smoke_code",
+        sender="User",
+        sender_name="User",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+        session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
+        timestamp=user_timestamp,
+    )
+    memory_entry = WorkspaceMemoryEntry(
+        run_id=workspace_run.id,
+        scope="user",
+        key="memory_smoke_code",
+        value="ORCHID-731",
+        operation="write",
+        created_at=user_timestamp + timedelta(seconds=1),
+    )
+    await _persist(async_session, previous_assistant, user_message, memory_entry)
+
+    text = await WorkspaceRunService._build_safe_memory_fallback_message(
+        async_session, current_user, workspace_run, user_message
+    )
+
+    assert text == "MEM_STORED: memory_smoke_code=ORCHID-731\nCompany data used: no."
 
 
 async def test_workspace_memory_fallback_restricted_value_does_not_leak(
@@ -7096,10 +7146,81 @@ async def test_workspace_memory_fallback_restricted_value_does_not_leak(
     await _persist(async_session, user_message, memory_entry)
 
     text = await WorkspaceRunService._build_safe_memory_fallback_message(
-        async_session, current_user, workspace_run, user_message.timestamp
+        async_session, current_user, workspace_run, user_message
     )
 
     assert text is None
+
+
+async def test_workspace_memory_fallback_sensitive_scalar_value_does_not_leak(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+    current_user: User,
+) -> None:
+    user_message = MessageTable(
+        text="store memory_key=external_service",
+        sender="User",
+        sender_name="User",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+        session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
+    )
+    memory_entry = WorkspaceMemoryEntry(
+        run_id=workspace_run.id,
+        scope="user",
+        key="external_service",
+        value="password=super-secret-value",
+        operation="write",
+    )
+    await _persist(async_session, user_message, memory_entry)
+
+    text = await WorkspaceRunService._build_safe_memory_fallback_message(
+        async_session, current_user, workspace_run, user_message
+    )
+
+    assert text is None
+
+
+async def test_workspace_memory_fallback_prefers_requested_memory_key(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+    current_user: User,
+) -> None:
+    user_message = MessageTable(
+        text="store memory_key=memory_smoke_code",
+        sender="User",
+        sender_name="User",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+        session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
+    )
+    requested_entry = WorkspaceMemoryEntry(
+        run_id=workspace_run.id,
+        scope="user",
+        key="memory_smoke_code",
+        value="ORCHID-731",
+        operation="write",
+        created_at=user_message.timestamp + timedelta(seconds=1),
+    )
+    newer_bookkeeping_entry = WorkspaceMemoryEntry(
+        run_id=workspace_run.id,
+        scope="user",
+        key="bookkeeping",
+        value="SHOULD-NOT-RENDER",
+        operation="write",
+        created_at=user_message.timestamp + timedelta(seconds=2),
+    )
+    await _persist(async_session, user_message, requested_entry, newer_bookkeeping_entry)
+
+    text = await WorkspaceRunService._build_safe_memory_fallback_message(
+        async_session, current_user, workspace_run, user_message
+    )
+
+    assert text == "MEM_STORED: memory_smoke_code=ORCHID-731\nCompany data used: no."
 
 
 async def test_workspace_memory_fallback_no_memory_returns_none(
@@ -7120,7 +7241,7 @@ async def test_workspace_memory_fallback_no_memory_returns_none(
     await _persist(async_session, user_message)
 
     text = await WorkspaceRunService._build_safe_memory_fallback_message(
-        async_session, current_user, workspace_run, user_message.timestamp
+        async_session, current_user, workspace_run, user_message
     )
 
     assert text is None

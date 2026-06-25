@@ -6136,7 +6136,7 @@ class WorkspaceRunService:
                         job_id=job_id,
                         prompt_text=payload.text,
                         current_user=current_user,
-                        since_message_id_or_timestamp=message.timestamp,
+                        since_message_id_or_timestamp=message,
                         emitted_message_ids=emitted_message_ids,
                         state=build_stream_state,
                     ):
@@ -6203,7 +6203,7 @@ class WorkspaceRunService:
                     state=build_stream_state,
                     prompt_text=payload.text,
                     current_user=current_user,
-                    since_message_id_or_timestamp=message.timestamp,
+                    since_message_id_or_timestamp=message,
                     emitted_message_ids=emitted_message_ids,
                 )
                 if fallback_envelopes:
@@ -6892,25 +6892,58 @@ class WorkspaceRunService:
         return None
 
     @staticmethod
-    async def _workspace_memory_fallback_since_timestamp(
+    async def _workspace_memory_fallback_turn_context(
         session: AsyncSession, since_message_id_or_timestamp: UUID | datetime | MessageTable | str | None
-    ) -> datetime | None:
+    ) -> tuple[datetime | None, str | None]:
         if isinstance(since_message_id_or_timestamp, MessageTable):
-            return WorkspaceRunService._normalize_datetime(since_message_id_or_timestamp.timestamp)
+            return (
+                WorkspaceRunService._normalize_datetime(since_message_id_or_timestamp.timestamp),
+                since_message_id_or_timestamp.text,
+            )
         if isinstance(since_message_id_or_timestamp, datetime):
-            return WorkspaceRunService._normalize_datetime(since_message_id_or_timestamp)
+            return WorkspaceRunService._normalize_datetime(since_message_id_or_timestamp), None
         if isinstance(since_message_id_or_timestamp, UUID):
             message = await session.get(MessageTable, since_message_id_or_timestamp)
             if message is not None:
-                return WorkspaceRunService._normalize_datetime(message.timestamp)
+                return WorkspaceRunService._normalize_datetime(message.timestamp), message.text
         if isinstance(since_message_id_or_timestamp, str):
             try:
                 message = await session.get(MessageTable, UUID(since_message_id_or_timestamp))
             except ValueError:
-                return None
+                return None, None
             if message is not None:
-                return WorkspaceRunService._normalize_datetime(message.timestamp)
-        return None
+                return WorkspaceRunService._normalize_datetime(message.timestamp), message.text
+        return None, None
+
+    @staticmethod
+    def _requested_workspace_memory_key(prompt_text: str | None) -> str | None:
+        if not prompt_text:
+            return None
+        key_match = re.search(r"memory_key\s*=\s*([A-Za-z0-9_.:-]+)", prompt_text)
+        return key_match.group(1) if key_match else None
+
+    @staticmethod
+    async def _run_has_visible_assistant_output_since(
+        session: AsyncSession, run: WorkspaceRun, since_timestamp: datetime | None
+    ) -> bool:
+        if since_timestamp is None:
+            return await WorkspaceRunService._run_has_visible_assistant_output(session, run)
+        messages = (
+            await session.exec(
+                select(MessageTable)
+                .where(col(MessageTable.session_metadata)["workspace_run_id"].as_string() == str(run.id))
+                .where(MessageTable.timestamp >= since_timestamp)
+            )
+        ).all()
+        for message in messages:
+            if WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) != "assistant":
+                continue
+            metadata = message.session_metadata or {}
+            if metadata.get("workspace_hidden") is True or metadata.get("workspaceHidden") is True:
+                continue
+            if message.text and message.text.strip():
+                return True
+        return False
 
     @staticmethod
     async def _build_safe_memory_fallback_message(
@@ -6920,11 +6953,12 @@ class WorkspaceRunService:
         since_message_id_or_timestamp: UUID | datetime | MessageTable | str | None,
     ) -> str | None:
         """Build a last-resort assistant message from a safe memory write in the current turn."""
-        if await WorkspaceRunService._run_has_visible_assistant_output(session, run):
-            return None
-        since_timestamp = await WorkspaceRunService._workspace_memory_fallback_since_timestamp(
+        since_timestamp, prompt_text = await WorkspaceRunService._workspace_memory_fallback_turn_context(
             session, since_message_id_or_timestamp
         )
+        if await WorkspaceRunService._run_has_visible_assistant_output_since(session, run, since_timestamp):
+            return None
+        wanted_key = WorkspaceRunService._requested_workspace_memory_key(prompt_text)
         stmt = (
             select(WorkspaceMemoryEntry)
             .where(WorkspaceMemoryEntry.run_id == run.id)
@@ -6935,6 +6969,8 @@ class WorkspaceRunService:
             stmt = stmt.where(WorkspaceMemoryEntry.created_at >= since_timestamp)
         entries = (await session.exec(stmt)).all()
         for entry in entries:
+            if wanted_key and entry.key != wanted_key:
+                continue
             operation = (entry.operation or "").strip().lower()
             if operation not in {"store", "stored", "write", "create", "created", "update", "upsert", "set"}:
                 continue
@@ -6946,7 +6982,12 @@ class WorkspaceRunService:
                 continue
             safe_key = WorkspaceRunService._short_workspace_summary(str(ledger_entry.key), fallback="memory")
             safe_value = WorkspaceRunService._safe_memory_value(str(ledger_entry.value))
-            if not safe_key or not safe_value or _SSE_REDACTED_VALUE in {safe_key, safe_value}:
+            if (
+                not safe_key
+                or not safe_value
+                or _SSE_REDACTED_VALUE in {safe_key, safe_value}
+                or WorkspaceRunService._vertex_text_contains_sensitive_value(safe_value)
+            ):
                 continue
             return f"MEM_STORED: {safe_key}={safe_value}\nCompany data used: no."
         return None
@@ -6973,7 +7014,7 @@ class WorkspaceRunService:
                 text = await WorkspaceRunService._build_safe_memory_fallback_message(
                     session, current_user, run, since_message_id_or_timestamp
                 )
-            if text is None:
+            else:
                 text = await WorkspaceRunService._latest_safe_memory_result_text(session, run, prompt_text)
         if not text or WorkspaceRunService._is_prompt_echo_text(text, prompt_text):
             return []
