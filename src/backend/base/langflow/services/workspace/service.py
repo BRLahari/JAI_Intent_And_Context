@@ -413,6 +413,7 @@ _SENSITIVE_WORKSPACE_EVENT_KEY_PARTS = (
     "privateprompt",
     "hiddenprompt",
     "reasoning",
+    "chainofthought",
     "rawtoolpayload",
     "rawtoolinput",
     "rawtoolinputs",
@@ -3428,7 +3429,14 @@ class WorkspaceRunService:
             runtime_metadata["confidence"] = effective_confidence
         else:
             runtime_metadata.pop("confidence", None)
+        raw_metadata_restricts_source_name = any(
+            _normalize_sensitive_key(str(key)) in _SENSITIVE_EVIDENCE_SOURCE_NAME_KEYS
+            or _is_sensitive_workspace_event_key(str(key))
+            for key in runtime_metadata
+        )
         safe_metadata = WorkspaceRunService._safe_runtime_metadata(runtime_metadata)
+        if raw_metadata_restricts_source_name:
+            safe_metadata["restrictedName"] = True
         effective_freshness = safe_metadata.get("freshness")
         source = WorkspaceEvidenceSource(
             run_id=run.id,
@@ -9269,6 +9277,7 @@ class WorkspaceRunService:
             "toolpayload",
             "privateprompt",
             "hiddenprompt",
+            "chainofthought",
             "rawtoolpayload",
             "rawtoolinput",
             "rawtoolinputs",

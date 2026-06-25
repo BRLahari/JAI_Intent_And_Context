@@ -1539,8 +1539,9 @@ async def test_workspace_guardrails_and_evidence_runtime_writers_round_trip_thro
 
     assert evidence_response.status_code == 200
     evidence = evidence_response.json()
-    assert evidence["sources"][0]["name"] == "customers"
-    assert evidence["sources"][0]["metadata"] == {"sequence": 1, "table": "customers"}
+    assert evidence["sources"][0]["name"] == "[REDACTED]"
+    assert evidence["sources"][0]["nameRedacted"] is True
+    assert evidence["sources"][0]["metadata"] == {"sequence": 1}
 
 
 async def test_workspace_evidence_api_returns_empty_success_state_for_memory_only_run(
@@ -1998,7 +1999,7 @@ async def test_record_evidence_source_writes_source_event_orders_and_redacts_nam
 
     assert [item["name"] for item in payload["sources"]] == [
         "customer_accounts",
-        "Q4 board packet",
+        "[REDACTED]",
         "[REDACTED]",
         "[REDACTED]",
         "[REDACTED]",
@@ -2007,7 +2008,7 @@ async def test_record_evidence_source_writes_source_event_orders_and_redacts_nam
         "[REDACTED]",
     ]
     assert payload["sources"][0]["nameRedacted"] is False
-    assert payload["sources"][1]["nameRedacted"] is False
+    assert payload["sources"][1]["nameRedacted"] is True
     assert payload["sources"][2]["nameRedacted"] is True
     assert payload["sources"][3]["nameRedacted"] is True
     assert payload["sources"][4]["nameRedacted"] is True
@@ -2031,7 +2032,7 @@ async def test_record_evidence_source_writes_source_event_orders_and_redacts_nam
     )
     assert [item["name"] for item in detail_payload["evidenceSources"]] == [
         "customer_accounts",
-        "Q4 board packet",
+        "[REDACTED]",
         "[REDACTED]",
         "[REDACTED]",
         "[REDACTED]",
@@ -2039,6 +2040,50 @@ async def test_record_evidence_source_writes_source_event_orders_and_redacts_nam
         "Analytics database",
         "[REDACTED]",
     ]
+
+
+async def test_record_evidence_source_uses_raw_sensitive_metadata_to_redact_source_name(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+) -> None:
+    await WorkspaceRunService.record_evidence_source(
+        async_session,
+        current_user,
+        workspace_run.id,
+        source_type="database",
+        name="CRM",
+        metadata={"sequence": 1, "chainOfThought": "private reasoning", "database": "crm"},
+    )
+
+    source = (
+        await async_session.exec(
+            select(WorkspaceEvidenceSource).where(WorkspaceEvidenceSource.run_id == workspace_run.id)
+        )
+    ).one()
+    assert source.name == "CRM"
+    assert source.metadata_json == {"sequence": 1, "database": "crm", "restrictedName": True}
+
+    event = (
+        await async_session.exec(
+            select(WorkspaceRunEvent).where(WorkspaceRunEvent.event_type == "evidence.source.created")
+        )
+    ).one()
+    serialized_event = json.dumps(event.payload_json)
+    assert "chainOfThought" not in serialized_event
+    assert "private reasoning" not in serialized_event
+    assert event.payload_json["metadata"].get("database") is None
+
+    app = _workspace_test_app(current_user=current_user, session=async_session)
+    response = TestClient(app).get(
+        f"/api/v1/workspace/runs/{workspace_run.id}/evidence",
+        headers=_workspace_auth_headers(),
+    )
+    assert response.status_code == 200
+    source_payload = response.json()["sources"][0]
+    assert source_payload["name"] == "[REDACTED]"
+    assert source_payload["nameRedacted"] is True
+    assert "database" not in source_payload["metadata"]
 
 
 async def test_record_guardrail_decision_redacts_prompt_label_boundaries_and_keeps_policy_ids_separate(
@@ -4343,6 +4388,7 @@ def test_workspace_event_payload_redaction_masks_sensitive_fields_recursively():
     payload = {
         "visible": "keep",
         "hiddenPrompt": "remove",
+        "chainOfThought": "remove",
         "nested": {
             "api_key": "remove",
             "token": "remove",
@@ -4359,6 +4405,7 @@ def test_workspace_event_payload_redaction_masks_sensitive_fields_recursively():
     assert redacted == {
         "visible": "keep",
         "hiddenPrompt": "[REDACTED]",
+        "chainOfThought": "[REDACTED]",
         "nested": {
             "api_key": "[REDACTED]",
             "token": "[REDACTED]",
@@ -4606,6 +4653,7 @@ async def test_export_run_recursively_redacts_nested_sensitive_payloads(
                 "credentials": "hidden",
                 "privatePrompt": "hidden",
                 "hiddenReasoning": "hidden",
+                "chainOfThought": "hidden",
                 "rawToolPayload": {"token": "hidden"},
             },
         }
@@ -8407,7 +8455,10 @@ async def test_workspace_observability_smoke_records_evidence_and_guardrail_even
 
     evidence_sources = (await async_session.exec(select(WorkspaceEvidenceSource))).all()
     assert len(evidence_sources) == 1
-    assert evidence_sources[0].metadata_json == {"queryHash": "precomputed-smoke-query-hash"}
+    assert evidence_sources[0].metadata_json == {
+        "queryHash": "precomputed-smoke-query-hash",
+        "restrictedName": True,
+    }
 
     guardrail_events = (await async_session.exec(select(WorkspaceGuardrailEvent))).all()
     assert len(guardrail_events) == 1
