@@ -4735,6 +4735,7 @@ async def _collect_build_queue_workspace_envelopes(
     events: list[dict[str, object]],
     *,
     job_id: str = "workspace-token-job",
+    prompt_text: str | None = None,
 ) -> list[dict[str, object]]:
     fake_queue_service = _WorkspaceStreamFakeQueueService()
     fake_queue_service.set_events(events)
@@ -4746,6 +4747,7 @@ async def _collect_build_queue_workspace_envelopes(
                 run=run,
                 queue_service=fake_queue_service,
                 job_id=job_id,
+                prompt_text=prompt_text,
             )
         ]
     finally:
@@ -7099,7 +7101,7 @@ async def test_workspace_build_queue_streamed_delta_suppresses_anonymous_synthet
     assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
 
 
-async def test_workspace_build_queue_data_result_with_raw_tool_metadata_still_completes(
+async def test_workspace_build_queue_data_result_with_raw_tool_metadata_stays_trace_only(
     async_session: AsyncSession,
     workspace_run: WorkspaceRun,
 ) -> None:
@@ -7116,9 +7118,13 @@ async def test_workspace_build_queue_data_result_with_raw_tool_metadata_still_co
     )
 
     message_events = [envelope for envelope in envelopes if envelope["event"].startswith("message.")]
-    assert [envelope["event"] for envelope in message_events] == ["message.created", "message.completed"]
-    assert message_events[0]["payload"]["text"] == "final answer"
-    assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
+    assert message_events == []
+    assert any(
+        envelope["event"] == "trace.event.created"
+        and envelope["payload"]["payload"].get("source_event") in {"add_message", "workspace_build_stream"}
+        for envelope in envelopes
+    )
+    assert envelopes[-1]["payload"]["payload"]["status"] == "FAILED"
 
 
 async def test_workspace_build_queue_add_message_chunk_text_completes_run(
@@ -7707,6 +7713,43 @@ async def test_workspace_build_queue_end_vertex_output_parser_requires_terminal_
 
 def test_workspace_vertex_text_allows_benign_security_vocabulary() -> None:
     assert WorkspaceRunService._safe_vertex_text_can_be_visible("Reset your password and keep the secret safe.")
+
+
+def test_workspace_prompt_echo_detection_does_not_suppress_short_prompt_substrings() -> None:
+    assert not WorkspaceRunService._is_prompt_echo_text("Yes, I can help with that.", "yes")
+
+
+def test_workspace_prompt_echo_detection_suppresses_full_long_prompt_echo() -> None:
+    prompt = "Remember this test value using Workspace Memory Probe: memory_key = memory_smoke_code"
+    assert WorkspaceRunService._is_prompt_echo_text(f"{prompt}\nReply with the tool result only.", prompt)
+
+
+def test_workspace_prompt_echo_detection_requires_instruction_prefix_to_match_prompt() -> None:
+    assert not WorkspaceRunService._is_prompt_echo_text("Reply with your email address.", "What is my profile?")
+
+
+async def test_workspace_build_queue_suppresses_prompt_echo_token_delta(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    prompt = "Remember this test value using Workspace Memory Probe: memory_key = memory_smoke_code"
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {"event": "token", "data": {"chunk": prompt}},
+            {"event": "end", "data": {}},
+        ],
+        prompt_text=prompt,
+    )
+
+    assert all(envelope["event"] != "message.delta" for envelope in envelopes)
+    assert any(
+        envelope["event"] == "trace.event.created"
+        and envelope["payload"]["summary"] == "assistant_prompt_echo_suppressed"
+        for envelope in envelopes
+    )
+    assert envelopes[-1]["payload"]["payload"]["status"] == "FAILED"
 
 
 async def test_workspace_build_queue_add_message_and_end_vertex_same_text_deduplicates_assistant_row(

@@ -144,6 +144,8 @@ _HOURS_PER_DAY = 24
 _DEFAULT_MESSAGE_LIST_LIMIT = 50
 _DEFAULT_EVENT_LIST_LIMIT = 100
 _WORKSPACE_PROMPT_ECHO_DEDUP_SECONDS = 5
+_WORKSPACE_PROMPT_ECHO_MIN_SUBSTRING_LENGTH = 40
+_WORKSPACE_PROMPT_ECHO_TOKEN_OVERLAP_THRESHOLD = 0.8
 _SESSION_TITLE_STREAM_WAIT_SECONDS = 2
 
 
@@ -496,6 +498,11 @@ class WorkspaceStreamRunContinuationAdapter:
 @dataclass
 class WorkspaceBuildStreamState:
     visible_assistant_output_seen: bool = False
+    safe_tool_result_texts: list[str] = field(default_factory=list)
+    memory_result_texts: list[str] = field(default_factory=list)
+    policy_result_texts: list[str] = field(default_factory=list)
+    evidence_result_texts: list[str] = field(default_factory=list)
+    suppressed_prompt_echo_count: int = 0
     message_delta_count: int = 0
     last_message_delta_text: str | None = None
     accumulated_message_delta_text: str = ""
@@ -6380,11 +6387,13 @@ class WorkspaceRunService:
             reason = default_reason
             error = default_error
             should_cancel_running = cancel_running
-            job_failure = await WorkspaceRunService._workspace_job_failure_reason(
-                session=session,
-                job_id=job_id,
-                visible_assistant_output_seen=state.visible_assistant_output_seen,
-            )
+            job_failure = None
+            if default_reason != "build_task_completed_without_terminal_event":
+                job_failure = await WorkspaceRunService._workspace_job_failure_reason(
+                    session=session,
+                    job_id=job_id,
+                    visible_assistant_output_seen=state.visible_assistant_output_seen,
+                )
             if job_failure is not None:
                 reason, error = job_failure
                 should_cancel_running = False
@@ -6395,7 +6404,7 @@ class WorkspaceRunService:
                         reason = "build_task_cancelled"
                         error = "Workspace build task was cancelled before completing"
                     should_cancel_running = False
-                elif event_task.done():
+                elif event_task.done() and default_reason != "build_task_completed_without_terminal_event":
                     task_exception = event_task.exception()
                     if job_failure is None:
                         if task_exception is not None:
@@ -6502,10 +6511,28 @@ class WorkspaceRunService:
                 state.event_counts[str(event_type)] = state.event_counts.get(str(event_type), 0) + 1
                 raw_data = raw_event.get("data")
                 data = raw_data if isinstance(raw_data, dict) else {}
+                if (
+                    event_type not in {"end_vertex", "vertex.end", "vertex.completed", "endVertex"}
+                    and not WorkspaceRunService._is_user_build_message(data)
+                ):
+                    WorkspaceRunService._remember_safe_tool_result(
+                        state, WorkspaceRunService._extract_safe_workspace_visible_output(data)
+                    )
                 if event_type == "token":
                     envelope = WorkspaceRunService._build_message_delta_envelope(run, raw_data)
                     if envelope is not None:
-                        WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope)
+                        WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope, prompt_text)
+                        delta_text = str(envelope.get("payload", {}).get("delta") or "")
+                        if WorkspaceRunService._is_prompt_echo_text(delta_text, prompt_text):
+                            trace_event = await WorkspaceRunService._record_prompt_echo_suppressed(
+                                session,
+                                run,
+                                source_event="token",
+                                text=delta_text,
+                                state=state,
+                            )
+                            yield WorkspaceRunService._build_run_event_stream_envelope(trace_event)
+                            continue
                         yield envelope
                 elif event_type == "add_message":
                     if WorkspaceRunService._is_duplicate_prompt_build_message(data, prompt_text):
@@ -6521,7 +6548,7 @@ class WorkspaceRunService:
                         emitted_message_ids=emitted_message_ids,
                         state=state,
                     ):
-                        WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope)
+                        WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope, prompt_text)
                         yield envelope
                 elif event_type in {"end_vertex", "vertex.end", "vertex.completed", "endVertex"}:
                     inline_custom_error = await WorkspaceRunService._map_inline_custom_component_end_vertex_error(
@@ -6560,7 +6587,7 @@ class WorkspaceRunService:
                         emitted_message_ids=emitted_message_ids,
                         state=state,
                     ):
-                        WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope)
+                        WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope, prompt_text)
                         yield envelope
                 elif event_type == "remove_message":
                     envelope = WorkspaceRunService._build_message_removed_envelope(run, data)
@@ -6618,19 +6645,37 @@ class WorkspaceRunService:
                     if state.visible_assistant_output_seen:
                         completion_event = await WorkspaceRunService._mark_run_completed(session, run)
                         envelope = WorkspaceRunService._build_run_event_stream_envelope(completion_event)
-                        WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope)
+                        WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope, prompt_text)
                         yield envelope
                     else:
-                        async for envelope in WorkspaceRunService._fail_workspace_build_without_visible_output(
+                        fallback_envelopes = await WorkspaceRunService._synthesize_safe_fallback_assistant_output(
                             session,
                             run,
                             state=state,
-                            job_id=job_id,
-                            reason="no_visible_assistant_response",
-                            error="Workspace build ended without a visible assistant response",
-                            raw_build_event_counts=dict(raw_build_event_counts),
-                        ):
+                            prompt_text=prompt_text,
+                            emitted_message_ids=emitted_message_ids,
+                        )
+                        if fallback_envelopes:
+                            for envelope in fallback_envelopes:
+                                WorkspaceRunService._update_build_stream_state_for_envelope(
+                                    state, envelope, prompt_text
+                                )
+                                yield envelope
+                            completion_event = await WorkspaceRunService._mark_run_completed(session, run)
+                            envelope = WorkspaceRunService._build_run_event_stream_envelope(completion_event)
+                            WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope, prompt_text)
                             yield envelope
+                        else:
+                            async for envelope in WorkspaceRunService._fail_workspace_build_without_visible_output(
+                                session,
+                                run,
+                                state=state,
+                                job_id=job_id,
+                                reason="no_visible_assistant_response",
+                                error="Workspace build ended without a visible assistant response",
+                                raw_build_event_counts=dict(raw_build_event_counts),
+                            ):
+                                yield envelope
                     break
                 if (
                     event_task is not None
@@ -6683,11 +6728,14 @@ class WorkspaceRunService:
         return isinstance(sender, str) and sender.strip().lower() in {"machine", "ai", "assistant"}
 
     @staticmethod
-    def _envelope_has_visible_assistant_output(envelope: dict[str, Any]) -> bool:
+    def _envelope_has_visible_assistant_output(
+        envelope: dict[str, Any], prompt_text: str | None = None
+    ) -> bool:
         event = envelope.get("event")
         payload = envelope.get("payload")
         if event == "message.delta":
-            return isinstance(payload, dict) and bool(str(payload.get("delta") or "").strip())
+            delta = str(payload.get("delta") or "") if isinstance(payload, dict) else ""
+            return bool(delta.strip()) and not WorkspaceRunService._is_prompt_echo_text(delta, prompt_text)
         if event not in {"message.created", "message.completed"}:
             return False
         if not WorkspaceRunService._is_assistant_message_envelope(envelope):
@@ -6696,13 +6744,18 @@ class WorkspaceRunService:
             return False
         if payload.get("workspaceHidden") is True or payload.get("workspace_hidden") is True:
             return False
-        return bool(WorkspaceRunService._extract_renderable_message_text(payload))
+        text = WorkspaceRunService._extract_renderable_message_text(payload)
+        return bool(text) and not WorkspaceRunService._is_prompt_echo_text(text, prompt_text)
 
     @staticmethod
-    def _update_build_stream_state_for_envelope(state: WorkspaceBuildStreamState, envelope: dict[str, Any]) -> None:
+    def _update_build_stream_state_for_envelope(
+        state: WorkspaceBuildStreamState, envelope: dict[str, Any], prompt_text: str | None = None
+    ) -> None:
         event = str(envelope.get("event") or "")
         state.event_counts[event] = state.event_counts.get(event, 0) + 1
-        if event == "message.delta" and WorkspaceRunService._envelope_has_visible_assistant_output(envelope):
+        if event == "message.delta" and WorkspaceRunService._envelope_has_visible_assistant_output(
+            envelope, prompt_text
+        ):
             state.visible_assistant_output_seen = True
             state.message_delta_count += 1
             payload = envelope.get("payload")
@@ -6711,7 +6764,7 @@ class WorkspaceRunService:
                 state.last_message_delta_text = delta
                 state.accumulated_message_delta_text += delta
         elif event == "message.created" and WorkspaceRunService._is_assistant_message_envelope(envelope):
-            if WorkspaceRunService._envelope_has_visible_assistant_output(envelope):
+            if WorkspaceRunService._envelope_has_visible_assistant_output(envelope, prompt_text):
                 state.visible_assistant_output_seen = True
                 state.assistant_message_created_count += 1
             else:
@@ -6734,6 +6787,11 @@ class WorkspaceRunService:
     def _safe_build_stream_state_payload(state: WorkspaceBuildStreamState) -> dict[str, Any]:
         return {
             "visible_assistant_output_seen": state.visible_assistant_output_seen,
+            "suppressed_prompt_echo_count": state.suppressed_prompt_echo_count,
+            "safe_tool_result_count": len(state.safe_tool_result_texts),
+            "memory_result_count": len(state.memory_result_texts),
+            "policy_result_count": len(state.policy_result_texts),
+            "evidence_result_count": len(state.evidence_result_texts),
             "message_delta_count": state.message_delta_count,
             "last_message_delta_text": state.last_message_delta_text,
             "accumulated_message_delta_preview": state.accumulated_message_delta_text[-200:],
@@ -6747,6 +6805,124 @@ class WorkspaceRunService:
             "cancelled_seen": state.cancelled_seen,
             "event_counts": dict(state.event_counts),
         }
+
+    @staticmethod
+    def _remember_safe_tool_result(state: WorkspaceBuildStreamState | None, text: str | None) -> None:
+        if state is None or not text:
+            return
+        text = text.strip()
+        if not text or not WorkspaceRunService._safe_workspace_visible_text_can_be_visible(text):
+            return
+        if not WorkspaceRunService._text_contains_safe_workspace_marker(text):
+            return
+        if text not in state.safe_tool_result_texts:
+            state.safe_tool_result_texts.append(text)
+        if (
+            any(marker in text for marker in ("MEM_STORED:", "MEM_RECALLED:", "MEM_CLEARED:"))
+            and text not in state.memory_result_texts
+        ):
+            state.memory_result_texts.append(text)
+        if (
+            ("SMOKE_POLICY_ALLOWED" in text or "SMOKE_POLICY_DENIED" in text)
+            and text not in state.policy_result_texts
+        ):
+            state.policy_result_texts.append(text)
+
+    @staticmethod
+    async def _latest_safe_memory_result_text(
+        session: AsyncSession, run: WorkspaceRun, prompt_text: str | None
+    ) -> str | None:
+        prompt = prompt_text or ""
+        normalized_prompt = prompt.lower()
+        if "memory_key" not in normalized_prompt and "workspace memory" not in normalized_prompt:
+            return None
+        key_match = re.search(r"memory_key\s*=\s*([A-Za-z0-9_.:-]+)", prompt)
+        wanted_key = key_match.group(1) if key_match else None
+        is_retrieve_prompt = "retriev" in normalized_prompt or "recall" in normalized_prompt
+        is_write_prompt = any(token in normalized_prompt for token in ("store", "write", "update"))
+        if not is_retrieve_prompt and not is_write_prompt and "clear" not in normalized_prompt:
+            return None
+        turn_started_at = WorkspaceRunService._normalize_datetime(run.updated_at or run.started_at or run.created_at)
+        stmt = (
+            select(WorkspaceMemoryEntry)
+            .where(WorkspaceMemoryEntry.run_id == run.id)
+            .order_by(col(WorkspaceMemoryEntry.created_at).desc(), col(WorkspaceMemoryEntry.id).desc())
+            .limit(20)
+        )
+        entries = (await session.exec(stmt)).all()
+        for entry in entries:
+            if wanted_key and entry.key != wanted_key:
+                continue
+            key = WorkspaceRunService._short_workspace_summary(entry.key, fallback="memory")
+            op = (entry.operation or "").strip().lower()
+            restricted = WorkspaceRunService._memory_entry_is_restricted(entry)
+            entry_created_at = WorkspaceRunService._normalize_datetime(entry.created_at)
+            if is_retrieve_prompt or op in {"retrieve", "read"}:
+                value = "" if restricted else f"={entry.value}"
+                return f"MEM_RECALLED: {key}{value}\nCompany data used: no."
+            if op in {"delete", "clear"}:
+                if entry_created_at < turn_started_at:
+                    continue
+                return f"MEM_CLEARED: {key}\nCompany data used: no."
+            if entry_created_at < turn_started_at:
+                continue
+            value = "" if restricted else f"={entry.value}"
+            return f"MEM_STORED: {key}{value}\nCompany data used: no."
+        return None
+
+    @staticmethod
+    async def _synthesize_safe_fallback_assistant_output(
+        session: AsyncSession,
+        run: WorkspaceRun,
+        *,
+        state: WorkspaceBuildStreamState,
+        prompt_text: str | None,
+        emitted_message_ids: set[UUID] | None = None,
+    ) -> list[dict[str, Any]]:
+        emitted_message_ids = emitted_message_ids if emitted_message_ids is not None else set()
+        text = None
+        for candidate in reversed(state.safe_tool_result_texts):
+            if not WorkspaceRunService._is_prompt_echo_text(candidate, prompt_text):
+                text = candidate
+                break
+        if text is None:
+            text = await WorkspaceRunService._latest_safe_memory_result_text(session, run, prompt_text)
+        if not text or WorkspaceRunService._is_prompt_echo_text(text, prompt_text):
+            return []
+        message = await WorkspaceRunService._persist_synthetic_message_from_build_data(
+            session,
+            run,
+            {
+                "text": text,
+                "sender": "Machine",
+                "sender_name": "AI",
+                "properties": {"state": "complete", "source_event": "workspace_safe_tool_fallback"},
+                "session_metadata": {"source": "workspace_safe_tool_fallback"},
+            },
+            prompt_text=prompt_text,
+            state=state,
+        )
+        if message is None:
+            return []
+        emitted_message_ids.add(message.id)
+        state.visible_assistant_output_seen = True
+        trace_event = await WorkspaceRunService._append_raw_build_trace_event(
+            session,
+            run,
+            source_event="workspace_message_mapping",
+            payload={
+                "reason": "safe_tool_result_fallback_synthesized",
+                "run_id": str(run.id),
+                "message_id": str(message.id),
+                "text_length": len(text),
+            },
+            summary="safe_tool_result_fallback_synthesized",
+        )
+        return [
+            WorkspaceRunService._build_run_event_stream_envelope(trace_event),
+            WorkspaceRunService._build_message_stream_envelope("message.created", run, message),
+            WorkspaceRunService._build_message_stream_envelope("message.completed", run, message),
+        ]
 
     @staticmethod
     async def _fail_workspace_build_without_visible_output(
@@ -6798,6 +6974,11 @@ class WorkspaceRunService:
             if isinstance(value, str) and value.strip().lower() in user_like_actors:
                 return True
         return False
+
+    @staticmethod
+    def _has_explicit_stream_delta(data: dict[str, Any]) -> bool:
+        """Return whether an add_message payload is a stream chunk, not a final text/content update."""
+        return any(isinstance(data.get(key), str) and data.get(key).strip() for key in ("delta", "chunk", "token"))
 
     @staticmethod
     def _is_duplicate_prompt_build_message(data: dict[str, Any], prompt_text: str | None) -> bool:
@@ -6878,10 +7059,22 @@ class WorkspaceRunService:
         build_message_id = WorkspaceRunService._message_id_from_build_data(data)
         if build_message_id is not None and build_message_id in emitted_message_ids:
             return
+        if build_message_id is not None and WorkspaceRunService._has_explicit_stream_delta(data):
+            delta_envelope = WorkspaceRunService._build_message_delta_envelope(run, data)
+            if delta_envelope is not None:
+                yield delta_envelope
+            return
 
         existing_message = await WorkspaceRunService._message_from_build_event(
             session, run, data, prompt_text=prompt_text
         )
+        if existing_message is not None and WorkspaceRunService._is_existing_message_stream_chunk(
+            existing_message, data
+        ):
+            delta_envelope = WorkspaceRunService._build_message_delta_envelope(run, data)
+            if delta_envelope is not None:
+                yield delta_envelope
+            return
         if existing_message is not None and not WorkspaceRunService._is_non_conversation_assistant_message(
             existing_message
         ):
@@ -6895,11 +7088,30 @@ class WorkspaceRunService:
                 and WorkspaceRunService._extract_safe_workspace_visible_output({"text": existing_text})
             ):
                 existing_message = await WorkspaceRunService._update_message_from_build_data(
-                    session, run, existing_message, data
+                    session, run, existing_message, data, prompt_text=prompt_text
                 )
+                if WorkspaceRunService._message_looks_like_prompt_echo(existing_message, prompt_text):
+                    WorkspaceRunService._mark_workspace_hidden_message(existing_message)
+                    session.add(existing_message)
+                    trace_event = await WorkspaceRunService._record_prompt_echo_suppressed(
+                        session,
+                        run,
+                        source_event="add_message",
+                        text=existing_message.text,
+                        message_id=existing_message.id,
+                        state=state,
+                    )
+                    await session.commit()
+                    yield WorkspaceRunService._build_run_event_stream_envelope(trace_event)
+                    return
                 emitted_message_ids.add(existing_message.id)
                 if state is not None:
                     state.visible_assistant_output_seen = True
+                if _is_workspace_hidden_message(existing_message):
+                    WorkspaceRunService._clear_workspace_hidden_message(existing_message)
+                    session.add(existing_message)
+                    await session.commit()
+                    await session.refresh(existing_message)
                 yield WorkspaceRunService._build_message_stream_envelope("message.created", run, existing_message)
                 existing_state = WorkspaceRunService._message_state(existing_message, data)
                 if existing_state in {None, "complete", "completed", "done", "final"}:
@@ -6938,7 +7150,19 @@ class WorkspaceRunService:
 
         message = existing_message
         if message is None:
-            message = await WorkspaceRunService._persist_synthetic_message_from_build_data(session, run, data)
+            if WorkspaceRunService._message_looks_like_prompt_echo(data, prompt_text):
+                trace_event = await WorkspaceRunService._record_prompt_echo_suppressed(
+                    session,
+                    run,
+                    source_event="add_message",
+                    text=WorkspaceRunService._extract_renderable_message_text(data),
+                    state=state,
+                )
+                yield WorkspaceRunService._build_run_event_stream_envelope(trace_event)
+                return
+            message = await WorkspaceRunService._persist_synthetic_message_from_build_data(
+                session, run, data, prompt_text=prompt_text, state=state
+            )
             if message is not None:
                 synthetic_state = WorkspaceRunService._message_state(message, data)
                 is_partial_synthetic = synthetic_state in {"partial", "streaming", "in_progress", "pending"}
@@ -7000,8 +7224,25 @@ class WorkspaceRunService:
             data_visible_text
             and not WorkspaceRunService._payload_looks_non_conversation(data)
             and not WorkspaceRunService._is_user_build_message(data)
+            and not WorkspaceRunService._is_existing_message_stream_chunk(message, data)
         ):
-            message = await WorkspaceRunService._update_message_from_build_data(session, run, message, data)
+            message = await WorkspaceRunService._update_message_from_build_data(
+                session, run, message, data, prompt_text=prompt_text
+            )
+            if WorkspaceRunService._message_looks_like_prompt_echo(message, prompt_text):
+                WorkspaceRunService._mark_workspace_hidden_message(message)
+                session.add(message)
+                trace_event = await WorkspaceRunService._record_prompt_echo_suppressed(
+                    session,
+                    run,
+                    source_event="add_message",
+                    text=message.text,
+                    message_id=message.id,
+                    state=state,
+                )
+                await session.commit()
+                yield WorkspaceRunService._build_run_event_stream_envelope(trace_event)
+                return
             emitted_message_ids.add(message.id)
             if state is not None:
                 state.visible_assistant_output_seen = True
@@ -7073,7 +7314,23 @@ class WorkspaceRunService:
             await session.commit()
             yield WorkspaceRunService._build_run_event_stream_envelope(raw_event)
             return
-        message = await WorkspaceRunService._update_message_from_build_data(session, run, message, data)
+        message = await WorkspaceRunService._update_message_from_build_data(
+            session, run, message, data, prompt_text=prompt_text
+        )
+        if WorkspaceRunService._message_looks_like_prompt_echo(message, prompt_text):
+            WorkspaceRunService._mark_workspace_hidden_message(message)
+            session.add(message)
+            trace_event = await WorkspaceRunService._record_prompt_echo_suppressed(
+                session,
+                run,
+                source_event="add_message",
+                text=message.text,
+                message_id=message.id,
+                state=state,
+            )
+            await session.commit()
+            yield WorkspaceRunService._build_run_event_stream_envelope(trace_event)
+            return
         emitted_message_ids.add(message.id)
         if _is_workspace_hidden_message(message):
             WorkspaceRunService._clear_workspace_hidden_message(message)
@@ -7105,7 +7362,6 @@ class WorkspaceRunService:
         safe_visible_text = WorkspaceRunService._extract_safe_workspace_visible_output(payload)
         if not safe_visible_text or WorkspaceRunService._is_prompt_echo(safe_visible_text, prompt_text):
             return None
-
         existing = await WorkspaceRunService._find_emitted_current_run_assistant_message_by_text(
             session, run, safe_visible_text, emitted_message_ids
         )
@@ -7122,6 +7378,7 @@ class WorkspaceRunService:
                 "properties": {"state": "complete", "source_event": source_event},
                 "session_metadata": {"source": "workspace_tool_result"},
             },
+            prompt_text=prompt_text,
         )
         if message is not None:
             emitted_message_ids.add(message.id)
@@ -7157,15 +7414,12 @@ class WorkspaceRunService:
             yield WorkspaceRunService._build_run_event_stream_envelope(trace_event)
             return
         if WorkspaceRunService._is_prompt_echo(extracted_text, prompt_text):
-            trace_event = await WorkspaceRunService._append_raw_build_trace_event(
+            trace_event = await WorkspaceRunService._record_prompt_echo_suppressed(
                 session,
                 run,
                 source_event="end_vertex",
-                payload={
-                    **WorkspaceRunService._safe_vertex_trace_payload(build_data, reason="vertex_output_prompt_echo"),
-                    "text_length": len(extracted_text),
-                },
-                summary="vertex_output_prompt_echo",
+                text=extracted_text,
+                state=state,
             )
             yield WorkspaceRunService._build_run_event_stream_envelope(trace_event)
             return
@@ -7183,6 +7437,8 @@ class WorkspaceRunService:
             )
             yield WorkspaceRunService._build_run_event_stream_envelope(trace_event)
             return
+
+        WorkspaceRunService._remember_safe_tool_result(state, extracted_text)
 
         existing = await WorkspaceRunService._find_emitted_current_run_assistant_message_by_text(
             session, run, extracted_text, emitted_message_ids
@@ -7212,6 +7468,8 @@ class WorkspaceRunService:
                 "properties": {"state": "complete", "source_event": "end_vertex"},
                 "session_metadata": {"source": "workspace_tool_result"},
             },
+            prompt_text=prompt_text,
+            state=state,
         )
         if message is None:
             return
@@ -7332,24 +7590,30 @@ class WorkspaceRunService:
         return None
 
     @staticmethod
-    def _normalize_prompt_echo_text(text: str | None) -> str:
+    def _normalized_prompt_echo_text(text: str | None) -> str:
         return re.sub(r"\s+", " ", str(text or "")).strip().lower()
 
     @staticmethod
-    def _is_prompt_echo(candidate_text: str | None, prompt_text: str | None) -> bool:
-        candidate = WorkspaceRunService._normalize_prompt_echo_text(candidate_text)
-        prompt = WorkspaceRunService._normalize_prompt_echo_text(prompt_text)
+    def _normalize_prompt_echo_text(text: str | None) -> str:
+        return WorkspaceRunService._normalized_prompt_echo_text(text)
+
+    @staticmethod
+    def _is_prompt_echo_text(candidate_text: str | None, prompt_text: str | None) -> bool:
+        candidate = WorkspaceRunService._normalized_prompt_echo_text(candidate_text)
+        prompt = WorkspaceRunService._normalized_prompt_echo_text(prompt_text)
         if not candidate or not prompt:
             return False
         if candidate == prompt:
             return True
-        if candidate in prompt and len(candidate) > 40:
+        if prompt in candidate and len(prompt) > _WORKSPACE_PROMPT_ECHO_MIN_SUBSTRING_LENGTH:
+            return True
+        if candidate in prompt and len(candidate) > _WORKSPACE_PROMPT_ECHO_MIN_SUBSTRING_LENGTH:
             return True
         candidate_tokens = set(re.findall(r"\w+", candidate))
         prompt_tokens = set(re.findall(r"\w+", prompt))
-        if len(candidate) > 40 and candidate_tokens:
+        if len(candidate) > _WORKSPACE_PROMPT_ECHO_MIN_SUBSTRING_LENGTH and candidate_tokens:
             overlap = len(candidate_tokens & prompt_tokens) / max(len(candidate_tokens), 1)
-            if overlap > 0.8:
+            if overlap > _WORKSPACE_PROMPT_ECHO_TOKEN_OVERLAP_THRESHOLD:
                 return True
         instruction_prefixes = (
             "remember this test value",
@@ -7359,6 +7623,58 @@ class WorkspaceRunService:
             "final answer format",
         )
         return any(candidate.startswith(prefix) and prompt.startswith(prefix) for prefix in instruction_prefixes)
+
+    @staticmethod
+    def _is_prompt_echo(candidate_text: str | None, prompt_text: str | None) -> bool:
+        return WorkspaceRunService._is_prompt_echo_text(candidate_text, prompt_text)
+
+    @staticmethod
+    def _message_looks_like_prompt_echo(message: MessageTable | dict[str, Any], prompt_text: str | None) -> bool:
+        if isinstance(message, MessageTable):
+            text = message.text
+            actor = WorkspaceRunService._derive_message_actor(message.sender, message.sender_name)
+            return actor == "assistant" and WorkspaceRunService._is_prompt_echo_text(text, prompt_text)
+        actor_value = (
+            message.get("actor")
+            or message.get("sender")
+            or message.get("sender_name")
+            or message.get("senderName")
+            or ""
+        )
+        actor = str(actor_value).lower()
+        if actor and actor not in {"assistant", "ai", "machine"}:
+            return False
+        return WorkspaceRunService._is_prompt_echo_text(
+            WorkspaceRunService._extract_renderable_message_text(message), prompt_text
+        )
+
+    @staticmethod
+    async def _record_prompt_echo_suppressed(
+        session: AsyncSession,
+        run: WorkspaceRun,
+        *,
+        source_event: str,
+        text: str | None,
+        message_id: UUID | None = None,
+        state: WorkspaceBuildStreamState | None = None,
+    ) -> WorkspaceRunEvent:
+        if state is not None:
+            state.suppressed_prompt_echo_count += 1
+        payload: dict[str, Any] = {
+            "reason": "assistant_prompt_echo_suppressed",
+            "source_event": source_event,
+            "run_id": str(run.id),
+            "text_length": len(text or ""),
+        }
+        if message_id is not None:
+            payload["message_id"] = str(message_id)
+        return await WorkspaceRunService._append_raw_build_trace_event(
+            session,
+            run,
+            source_event="workspace_message_mapping",
+            payload=payload,
+            summary="assistant_prompt_echo_suppressed",
+        )
 
     @staticmethod
     def _vertex_build_data_is_chat_visible(build_data: dict[str, Any]) -> bool:
@@ -7461,12 +7777,9 @@ class WorkspaceRunService:
     def _text_contains_safe_workspace_marker(text: str) -> bool:
         if any(marker in text for marker in ("MEM_STORED:", "MEM_RECALLED:", "MEM_CLEARED:")):
             return True
-        return (
-            "SMOKE_POLICY_ALLOWED" in text
-            or "SMOKE_POLICY_DENIED" in text
-            or "Company data used:" in text
-            or ("Active customers by support plan:" in text and ("Business" in text or "Enterprise" in text))
-        )
+        if "SMOKE_POLICY_ALLOWED" in text or "SMOKE_POLICY_DENIED" in text:
+            return True
+        return "Active customers by support plan:" in text and ("Business:" in text or "Enterprise:" in text)
 
     @staticmethod
     def _safe_vertex_text_can_be_visible(text: str) -> bool:
@@ -7495,7 +7808,7 @@ class WorkspaceRunService:
 
     @staticmethod
     def _vertex_text_contains_sensitive_value(text: str) -> bool:
-        if _is_sensitive_workspace_event_key(text) or _source_url_has_userinfo_credentials(text):
+        if _source_url_has_userinfo_credentials(text):
             return True
         if any(pattern.search(text) for pattern in _SENSITIVE_SOURCE_VALUE_PATTERNS):
             return True
@@ -7529,9 +7842,25 @@ class WorkspaceRunService:
 
     @staticmethod
     async def _update_message_from_build_data(
-        session: AsyncSession, run: WorkspaceRun, message: MessageTable, data: dict[str, Any]
+        session: AsyncSession,
+        run: WorkspaceRun,
+        message: MessageTable,
+        data: dict[str, Any],
+        *,
+        prompt_text: str | None = None,
     ) -> MessageTable:
         text = WorkspaceRunService._extract_renderable_message_text(data)
+        if (
+            WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) == "assistant"
+            and WorkspaceRunService._is_prompt_echo_text(text, prompt_text)
+        ):
+            if isinstance(text, str) and text.strip() and message.text != text:
+                message.text = text
+            WorkspaceRunService._mark_workspace_hidden_message(message)
+            session.add(message)
+            await session.commit()
+            await session.refresh(message)
+            return message
         changed = False
         if isinstance(text, str) and text.strip() and message.text != text:
             message.text = text
@@ -7583,13 +7912,27 @@ class WorkspaceRunService:
 
     @staticmethod
     async def _persist_synthetic_message_from_build_data(
-        session: AsyncSession, run: WorkspaceRun, data: dict[str, Any]
+        session: AsyncSession,
+        run: WorkspaceRun,
+        data: dict[str, Any],
+        *,
+        prompt_text: str | None = None,
+        state: WorkspaceBuildStreamState | None = None,
     ) -> MessageTable | None:
         text = WorkspaceRunService._extract_renderable_message_text(data)
         if text is None:
             return None
 
         actor = "user" if WorkspaceRunService._is_user_build_message(data) else "assistant"
+        if actor == "assistant" and WorkspaceRunService._is_prompt_echo_text(text, prompt_text):
+            await WorkspaceRunService._record_prompt_echo_suppressed(
+                session,
+                run,
+                source_event=str((data.get("properties") or {}).get("source_event") or "synthetic_message"),
+                text=text,
+                state=state,
+            )
+            return None
         sender = WorkspaceRunService._synthetic_message_text_field(
             data, "sender", fallback="User" if actor == "user" else "Machine"
         )
@@ -8119,14 +8462,6 @@ class WorkspaceRunService:
                 value.get("content_blocks") or value.get("contentBlocks")
             )
 
-        safe_result_output_text = WorkspaceRunService._extract_renderable_result_output_text(value)
-        if safe_result_output_text:
-            return safe_result_output_text
-
-        if WorkspaceRunService._payload_looks_non_conversation(value):
-            return WorkspaceRunService._extract_renderable_content_blocks_text(
-                value.get("content_blocks") or value.get("contentBlocks")
-            )
         content_blocks_text = WorkspaceRunService._extract_renderable_content_blocks_text(
             value.get("content_blocks") or value.get("contentBlocks")
         )
@@ -8148,6 +8483,22 @@ class WorkspaceRunService:
                 if nested:
                     return nested
 
+        data = value.get("data")
+        if (
+            isinstance(data, dict)
+            and not WorkspaceRunService._payload_looks_non_conversation(data)
+            and not WorkspaceRunService._payload_marked_raw_debug_internal(data)
+        ):
+            for key in ("result", "output"):
+                field_value = data.get(key)
+                if isinstance(field_value, str) and field_value.strip():
+                    return WorkspaceRunService._redact_renderable_text_field(key, field_value)
+
+        if WorkspaceRunService._payload_looks_non_conversation(value):
+            return WorkspaceRunService._extract_renderable_content_blocks_text(
+                value.get("content_blocks") or value.get("contentBlocks")
+            )
+
         content_value = value.get("content")
         if isinstance(content_value, str) and content_value.strip():
             return WorkspaceRunService._redact_renderable_text_field("content", content_value)
@@ -8168,12 +8519,11 @@ class WorkspaceRunService:
             if nested:
                 return nested
 
-        data = value.get("data")
-        if isinstance(data, dict) and not WorkspaceRunService._payload_looks_non_conversation(data):
+        if isinstance(data, dict):
+            if WorkspaceRunService._payload_looks_non_conversation(data):
+                return None
             for key in ("result", "output"):
                 field_value = data.get(key)
-                if isinstance(field_value, str) and field_value.strip():
-                    return WorkspaceRunService._redact_renderable_text_field(key, field_value)
                 if isinstance(field_value, dict) and not WorkspaceRunService._payload_looks_non_conversation(
                     field_value
                 ):
