@@ -373,6 +373,9 @@ _SENSITIVE_EVIDENCE_SOURCE_NAME_KEYS = {
     "rawsql",
     "prompt",
     "reasoning",
+    "privateprompt",
+    "hiddenprompt",
+    "chainofthought",
 }
 _SUPPORTED_EVIDENCE_SOURCE_TYPES = {
     "table",
@@ -410,6 +413,7 @@ _SENSITIVE_WORKSPACE_EVENT_KEY_PARTS = (
     "privateprompt",
     "hiddenprompt",
     "reasoning",
+    "chainofthought",
     "rawtoolpayload",
     "rawtoolinput",
     "rawtoolinputs",
@@ -3425,7 +3429,14 @@ class WorkspaceRunService:
             runtime_metadata["confidence"] = effective_confidence
         else:
             runtime_metadata.pop("confidence", None)
+        raw_metadata_restricts_source_name = any(
+            _normalize_sensitive_key(str(key)) in _SENSITIVE_EVIDENCE_SOURCE_NAME_KEYS
+            or _is_sensitive_workspace_event_key(str(key))
+            for key in runtime_metadata
+        )
         safe_metadata = WorkspaceRunService._safe_runtime_metadata(runtime_metadata)
+        if raw_metadata_restricts_source_name:
+            safe_metadata["restrictedName"] = True
         effective_freshness = safe_metadata.get("freshness")
         source = WorkspaceEvidenceSource(
             run_id=run.id,
@@ -6426,15 +6437,14 @@ class WorkspaceRunService:
                         reason = "build_task_cancelled"
                         error = "Workspace build task was cancelled before completing"
                     should_cancel_running = False
-                elif event_task.done() and default_reason != "build_task_completed_without_terminal_event":
+                elif event_task.done():
                     task_exception = event_task.exception()
-                    if job_failure is None:
-                        if task_exception is not None:
-                            reason = "build_task_exception"
-                            error = "Workspace build task failed"
-                        else:
-                            reason = "build_completed_without_visible_assistant_response"
-                            error = "Workspace build completed without a visible assistant response"
+                    if job_failure is None and task_exception is not None:
+                        reason = "build_task_exception"
+                        error = "Workspace build task failed"
+                    elif job_failure is None and default_reason != "build_task_completed_without_terminal_event":
+                        reason = "build_completed_without_visible_assistant_response"
+                        error = "Workspace build completed without a visible assistant response"
                     should_cancel_running = False
             if should_cancel_running:
                 await cancel_running_build_task()
@@ -9267,6 +9277,7 @@ class WorkspaceRunService:
             "toolpayload",
             "privateprompt",
             "hiddenprompt",
+            "chainofthought",
             "rawtoolpayload",
             "rawtoolinput",
             "rawtoolinputs",
