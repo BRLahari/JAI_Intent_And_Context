@@ -5294,10 +5294,7 @@ def test_workspace_add_message_nested_control_text_stays_trace_only(workspace_ru
     data = {"message": {"text": "agent step text"}, "properties": {"state": "complete"}}
 
     assert WorkspaceRunService._build_message_created_envelope_from_build_data(workspace_run, data) is None
-
-    delta_envelope = WorkspaceRunService._build_message_delta_envelope(workspace_run, data)
-    assert delta_envelope is not None
-    assert delta_envelope["payload"]["delta"] == "agent step text"
+    assert WorkspaceRunService._build_message_delta_envelope(workspace_run, data) is None
 
 
 async def test_stream_workspace_run_message_updates_status_persists_messages_and_maps_events(
