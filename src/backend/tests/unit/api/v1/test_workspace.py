@@ -8977,3 +8977,143 @@ async def test_tool_output_fallback_upserts_one_suffix_preserving_assistant_mess
         )
     ).one()
     assert count == 1
+
+
+async def test_workspace_build_queue_token_only_turn_persists_canonical_assistant(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+    current_user: User,
+) -> None:
+    user_message = MessageTable(
+        text="stream a short answer",
+        sender="User",
+        sender_name="User",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+        session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
+    )
+    await _persist(async_session, user_message)
+
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {"event": "token", "data": "streamed "},
+            {"event": "token", "data": "answer"},
+            {"event": "end", "data": {}},
+        ],
+        current_user=current_user,
+        since_message_id_or_timestamp=user_message,
+    )
+
+    created = [envelope for envelope in envelopes if envelope["event"] == "message.created"]
+    assert len(created) == 1
+    assert created[0]["payload"]["text"] == "streamed answer"
+    persisted = await async_session.get(MessageTable, UUID(str(created[0]["payload"]["id"])))
+    assert persisted is not None
+    assert persisted.session_metadata["workspace_turn_id"] == str(user_message.id)
+    assert persisted.session_metadata["source"] == "token_stream"
+
+
+async def test_workspace_build_queue_end_vertex_marker_without_turn_context_uses_legacy_visible_path(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    text = "MEM_CLEARED: memory_smoke_code"
+
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {
+                "event": "end_vertex",
+                "data": {"build_data": {"data": {"outputs": {"result": {"text": text}}}}},
+            },
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    created = [envelope for envelope in envelopes if envelope["event"] == "message.created"]
+    assert len(created) == 1
+    assert created[0]["payload"]["text"] == text
+    assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
+
+
+async def test_workspace_build_queue_end_vertex_marker_with_turn_context_defers_to_fallback(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+    current_user: User,
+) -> None:
+    user_message = MessageTable(
+        text="clear memory",
+        sender="User",
+        sender_name="User",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+        session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
+    )
+    await _persist(async_session, user_message)
+    text = "MEM_CLEARED: memory_smoke_code"
+
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {
+                "event": "end_vertex",
+                "data": {"build_data": {"data": {"outputs": {"result": {"text": text}}}}},
+            },
+            {"event": "end", "data": {}},
+        ],
+        current_user=current_user,
+        since_message_id_or_timestamp=user_message,
+    )
+
+    created = [envelope for envelope in envelopes if envelope["event"] == "message.created"]
+    assert len(created) == 1
+    assert created[0]["payload"]["text"] == f"{text}\nCompany data used: no."
+    assert created[0]["payload"]["sessionMetadata"]["source"] == "tool_output_fallback"
+
+
+async def test_workspace_build_queue_final_text_update_allows_mixed_agent_steps_blocks(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    hidden = _agent_steps_assistant_message(workspace_run, state="partial")
+    await _persist(async_session, hidden)
+
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {
+                "event": "add_message",
+                "data": {
+                    "id": str(hidden.id),
+                    "text": "Final answer with diagnostics",
+                    "sender": "Machine",
+                    "sender_name": "AI",
+                    "properties": {"state": "complete"},
+                    "content_blocks": [
+                        {
+                            "title": "Agent Steps",
+                            "contents": [{"type": "tool_use", "output": "diagnostic only"}],
+                        }
+                    ],
+                },
+            },
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    created = [envelope for envelope in envelopes if envelope["event"] == "message.created"]
+    assert len(created) == 1
+    assert created[0]["payload"]["text"] == "Final answer with diagnostics"
+    persisted = await async_session.get(MessageTable, hidden.id)
+    assert persisted is not None
+    assert persisted.text == "Final answer with diagnostics"
+    assert persisted.session_metadata.get("workspace_hidden") is not True
