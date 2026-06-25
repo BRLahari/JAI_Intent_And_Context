@@ -7127,12 +7127,11 @@ async def test_workspace_build_queue_data_result_matching_user_prompt_creates_as
 
     message_events = [envelope for envelope in envelopes if envelope["event"].startswith("message.")]
     assert [envelope["event"] for envelope in message_events] == ["message.created", "message.completed"]
-    assert message_events[0]["payload"]["id"] != str(user_message.id)
-    assert message_events[0]["payload"]["actor"] == "assistant"
+    assert message_events[0]["payload"]["text"] == prompt_text
     assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
 
 
-async def test_workspace_memory_fallback_creates_assistant_message(
+async def test_workspace_memory_diagnostic_rows_do_not_create_assistant_message(
     async_session: AsyncSession,
     workspace_run: WorkspaceRun,
     current_user: User,
@@ -7148,15 +7147,17 @@ async def test_workspace_memory_fallback_creates_assistant_message(
         session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
     )
     await _persist(async_session, user_message)
-    memory_entry = WorkspaceMemoryEntry(
-        run_id=workspace_run.id,
-        scope="user",
-        key="memory_smoke_code",
-        value="ORCHID-731",
-        operation="write",
-        created_at=user_message.timestamp + timedelta(seconds=1),
+    await _persist(
+        async_session,
+        WorkspaceMemoryEntry(
+            run_id=workspace_run.id,
+            scope="user",
+            key="memory_smoke_code",
+            value="ORCHID-731",
+            operation="write",
+            created_at=user_message.timestamp + timedelta(seconds=1),
+        ),
     )
-    await _persist(async_session, memory_entry)
 
     envelopes = await _collect_build_queue_workspace_envelopes(
         async_session,
@@ -7166,25 +7167,8 @@ async def test_workspace_memory_fallback_creates_assistant_message(
         since_message_id_or_timestamp=user_message,
     )
 
-    message_events = [envelope for envelope in envelopes if envelope["event"].startswith("message.")]
-    assert [envelope["event"] for envelope in message_events] == ["message.created", "message.completed"]
-    assert message_events[0]["payload"]["text"] == "MEM_STORED: memory_smoke_code=ORCHID-731\nCompany data used: no."
-    persisted = (
-        await async_session.exec(
-            select(MessageTable).where(
-                col(MessageTable.session_metadata)["workspace_run_id"].as_string() == str(workspace_run.id)
-            )
-        )
-    ).all()
-    assistant_messages = [
-        message
-        for message in persisted
-        if WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) == "assistant"
-    ]
-    assert len(assistant_messages) == 1
-    assert assistant_messages[0].flow_id == workspace_run.flow_id
-    assert assistant_messages[0].session_id == workspace_run.session_id
-    assert assistant_messages[0].category == "message"
+    assert [envelope for envelope in envelopes if envelope["event"].startswith("message.")] == []
+    assert envelopes[-1]["payload"]["payload"]["status"] == "FAILED"
 
 
 async def test_workspace_memory_fallback_existing_assistant_completes_without_duplication(
@@ -8618,7 +8602,7 @@ def test_workspace_safe_visible_output_rejects_raw_sql_and_secrets() -> None:
     )
 
 
-async def test_workspace_build_queue_add_message_promotes_smoke_tool_result(
+async def test_workspace_build_queue_add_message_smoke_tool_result_waits_for_post_build_fallback(
     async_session: AsyncSession,
     workspace_run: WorkspaceRun,
 ) -> None:
@@ -8648,16 +8632,8 @@ async def test_workspace_build_queue_add_message_promotes_smoke_tool_result(
         ],
     )
 
-    assert [envelope["event"] for envelope in envelopes if envelope["event"].startswith("message.")] == [
-        "message.created",
-        "message.completed",
-    ]
-    created = next(envelope for envelope in envelopes if envelope["event"] == "message.created")
-    persisted = await async_session.get(MessageTable, UUID(str(created["payload"]["id"])))
-    assert persisted is not None
-    assert persisted.text == text
-    assert persisted.session_metadata["source"] == "workspace_tool_result"
-    assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
+    assert [envelope["event"] for envelope in envelopes if envelope["event"].startswith("message.")] == []
+    assert envelopes[-1]["payload"]["payload"]["status"] == "FAILED"
 
 
 def test_workspace_safe_visible_output_rejects_raw_header_tool_output() -> None:
@@ -8761,17 +8737,9 @@ async def test_workspace_build_queue_existing_agent_steps_promotes_safe_tool_res
         ],
     )
 
-    assert [envelope["event"] for envelope in envelopes if envelope["event"].startswith("message.")] == [
-        "message.created",
-        "message.completed",
-    ]
-    created = next(envelope for envelope in envelopes if envelope["event"] == "message.created")
-    persisted = await async_session.get(MessageTable, UUID(str(created["payload"]["id"])))
-    assert persisted is not None
-    assert persisted.text == text
-    assert persisted.session_metadata["source"] == "workspace_tool_result"
+    assert [envelope["event"] for envelope in envelopes if envelope["event"].startswith("message.")] == []
     assert await async_session.get(MessageTable, hidden.id) is None
-    assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
+    assert envelopes[-1]["payload"]["payload"]["status"] == "FAILED"
 
 
 async def test_workspace_build_queue_reuses_existing_safe_marker_assistant_message(
@@ -8862,7 +8830,7 @@ async def test_workspace_build_queue_partial_safe_marker_does_not_block_later_fi
     message_texts = [
         envelope["payload"].get("text") for envelope in envelopes if envelope["event"] == "message.created"
     ]
-    assert partial_text in message_texts
+    assert partial_text not in message_texts
     assert "Final visible assistant answer" in message_texts
     assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
 
@@ -8876,3 +8844,136 @@ def test_workspace_safe_visible_output_scans_non_conversation_common_fields() ->
     }
 
     assert WorkspaceRunService._extract_safe_workspace_visible_output(payload) == text
+
+
+async def test_upsert_workspace_assistant_message_for_turn_creates_visible_canonical_row(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+    current_user: User,
+) -> None:
+    user_message = MessageTable(
+        text="store memory_key=memory_smoke_code value=ORCHID-731",
+        sender="User",
+        sender_name="User",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+        session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
+    )
+    await _persist(async_session, user_message)
+
+    message = await WorkspaceRunService.upsert_workspace_assistant_message_for_turn(
+        async_session,
+        current_user,
+        workspace_run,
+        user_message,
+        text="MEM_STORED: memory_smoke_code=ORCHID-731\nCompany data used: no.",
+        source="tool_output_fallback",
+    )
+
+    assert WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) == "assistant"
+    assert message.category == "message"
+    assert message.text == "MEM_STORED: memory_smoke_code=ORCHID-731\nCompany data used: no."
+    assert {"title": "Output", "type": "text", "text": message.text} in message.content_blocks
+    assert message.session_metadata["workspace_run_id"] == str(workspace_run.id)
+    assert message.session_metadata["parent_message_id"] == str(user_message.id)
+    assert message.session_metadata["workspace_turn_id"] == str(user_message.id)
+    assert message.session_metadata.get("workspace_hidden") is not True
+
+
+async def test_upsert_workspace_assistant_message_for_turn_updates_existing_without_duplicate(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+    current_user: User,
+) -> None:
+    user_message = MessageTable(
+        text="check policy",
+        sender="User",
+        sender_name="User",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+        session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
+    )
+    existing = MessageTable(
+        text="partial",
+        sender="Machine",
+        sender_name="AI",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        run_id=workspace_run.id,
+        content_blocks=[],
+        category="message",
+        session_metadata={
+            "workspace_run_id": str(workspace_run.id),
+            "user_id": str(current_user.id),
+            "workspace_turn_id": str(user_message.id),
+            "source": "token_stream",
+        },
+    )
+    await _persist(async_session, user_message, existing)
+
+    message = await WorkspaceRunService.upsert_workspace_assistant_message_for_turn(
+        async_session,
+        current_user,
+        workspace_run,
+        user_message,
+        text="SMOKE_POLICY_ALLOWED: resource=workspace_observability_customers\nCompany data used: yes.",
+        source="add_message",
+    )
+
+    assert message.id == existing.id
+    count = (
+        await async_session.exec(
+            select(func.count())
+            .select_from(MessageTable)
+            .where(col(MessageTable.session_metadata)["workspace_run_id"].as_string() == str(workspace_run.id))
+            .where(col(MessageTable.session_metadata)["workspace_turn_id"].as_string() == str(user_message.id))
+        )
+    ).one()
+    assert count == 1
+    assert message.text.endswith("Company data used: yes.")
+
+
+async def test_tool_output_fallback_upserts_one_suffix_preserving_assistant_message(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+    current_user: User,
+) -> None:
+    user_message = MessageTable(
+        text="invoke guarded tool",
+        sender="User",
+        sender_name="User",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+        session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
+    )
+    await _persist(async_session, user_message)
+    state = WorkspaceBuildStreamState(safe_tool_result_texts=["SMOKE_POLICY_DENIED: blocked"])
+
+    envelopes = await WorkspaceRunService._synthesize_safe_fallback_assistant_output(
+        async_session,
+        workspace_run,
+        state=state,
+        prompt_text=user_message.text,
+        current_user=current_user,
+        user_message=user_message,
+        since_message_id_or_timestamp=user_message,
+    )
+
+    created = [envelope for envelope in envelopes if envelope["event"] == "message.created"]
+    assert len(created) == 1
+    assert "SMOKE_POLICY_DENIED" in created[0]["payload"]["text"]
+    assert "Company data used: no." in created[0]["payload"]["text"]
+    count = (
+        await async_session.exec(
+            select(func.count())
+            .select_from(MessageTable)
+            .where(col(MessageTable.session_metadata)["workspace_turn_id"].as_string() == str(user_message.id))
+        )
+    ).one()
+    assert count == 1
