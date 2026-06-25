@@ -6,12 +6,17 @@ export type {
 } from "@/features/agent-workspace/contracts/workspaceRunEvents";
 export { WORKSPACE_RUN_EVENT_TYPES } from "@/features/agent-workspace/contracts/workspaceRunEvents";
 
-import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace";
+import type {
+  WorkspaceRunMessageRead,
+  WorkspaceRunStatus,
+} from "@/controllers/API/queries/workspace";
 import type {
   WorkspaceRunEventsReduction,
   WorkspaceRunEventType,
+  WorkspaceRunStreamEvent,
 } from "@/features/agent-workspace/contracts/workspaceRunEvents";
 import { WORKSPACE_RUN_EVENT_TYPES } from "@/features/agent-workspace/contracts/workspaceRunEvents";
+import type { WorkspaceSidebarSessionItem } from "@/features/agent-workspace/contracts/workspaceUiTypes";
 import type { AgentWorkspaceRun, TraceEvent } from "../types";
 
 export const applyWorkspaceRunEventReduction = (

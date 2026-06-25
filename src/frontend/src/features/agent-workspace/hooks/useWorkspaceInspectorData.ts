@@ -433,7 +433,11 @@ export const useWorkspaceInspectorData = ({
       isLoading:
         inspectorSessionState === "persisted-run" &&
         isWorkspaceRunDetailLoading,
-      error: workspaceRunDetailError,
+      error:
+        workspaceRunDetailError instanceof Error ||
+        typeof workspaceRunDetailError === "string"
+          ? workspaceRunDetailError
+          : null,
       onRetry: () => void refetchWorkspaceRunDetail(),
     },
     guardrails: {

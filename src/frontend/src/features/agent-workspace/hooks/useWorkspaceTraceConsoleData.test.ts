@@ -46,7 +46,7 @@ const persistedSession = (
     title: "Persisted run",
     agentName: "Agent",
     timeLabel: "now",
-    status: "RUNNING",
+    status: "PENDING" as const,
     runId: "run-1",
     isLocalShell: false,
     ...overrides,
@@ -61,10 +61,23 @@ const localSession = (overrides: Partial<WorkspaceSidebarSessionItem> = {}) =>
     ...overrides,
   });
 
-const workspaceRun = {
+const workspaceRun: AgentWorkspaceRun = {
   id: "run-1",
   title: "Run 1",
-  status: "RUNNING",
+  runDisplayId: "run · 1",
+  agentName: "agent",
+  agentPath: "agent → responder",
+  environment: "STAGING",
+  scope: "workspace",
+  tenant: "tenant",
+  startedAt: "2026-06-16T00:00:00Z",
+  initiatedBy: "User",
+  status: "RUNNING" as const,
+  currentStep: 1,
+  totalSteps: 1,
+  stages: [],
+  plan: [],
+  toolChoices: [],
   guardrails: { passed: 0, total: 0, status: "pass" },
   guardrailChecks: [],
   guardrailEvents: [],
@@ -105,8 +118,9 @@ const workspaceRun = {
     recommendedAction: "review",
   },
   uncertainty: { level: "low", confidence: 1, reasons: [] },
+  events: [],
   display: {},
-} as AgentWorkspaceRun;
+};
 
 const defaultOptions = () => ({
   selectedRunId: "run-1",

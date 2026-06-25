@@ -11,6 +11,12 @@ import userEvent from "@testing-library/user-event";
 import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace/use-get-run-messages";
 import type { WorkspaceRunMessageResponse } from "@/controllers/API/queries/workspace/use-post-run-message";
 import type { ConversationMessage } from "@/features/conversation/contracts/conversationTypes";
+
+type WorkspaceTestMessage = Omit<
+  WorkspaceRunMessageRead,
+  "files" | "properties" | "sessionMetadata"
+> &
+  ConversationMessage;
 import { TEST_SNOWFLAKE_TOOL_CARD } from "../__fixtures__/diagnosticFixtures";
 import AgentWorkspacePage from "../index";
 
@@ -596,12 +602,13 @@ const getDefaultWorkspaceRunDetailOverrides = (runId: string) => {
 };
 
 const buildWorkspaceRunMessage = (
-  overrides: Partial<WorkspaceRunMessageRead> = {},
-): WorkspaceRunMessageRead => ({
+  overrides: Partial<WorkspaceTestMessage> = {},
+): WorkspaceTestMessage => ({
   id: "message-1",
   sessionId: "default-session",
   timestamp: "2026-01-03T12:03:00Z",
   actor: "user",
+  role: "user",
   sender: "User",
   senderName: "User",
   text: "Message from messages hook",

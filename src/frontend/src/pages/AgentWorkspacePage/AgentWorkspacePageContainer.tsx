@@ -8,6 +8,7 @@ import { useGetConfig } from "@/controllers/API/queries/config/use-get-config";
 import {
   useGetWorkspaceUserUsageWindow,
   type WorkspaceRunMessageListResponse,
+  type WorkspaceRunMessageRead,
   type WorkspaceRunSummary,
 } from "@/controllers/API/queries/workspace";
 import type {
@@ -38,6 +39,7 @@ import {
   mapSharedWorkspaceSession,
   orderWorkspaceSessionsWithDefaultFirst,
 } from "@/features/agent-workspace/utils/workspaceSessionMappers";
+import type { ConversationMessage as LegacyConversationMessage } from "@/features/conversation/contracts/conversationMessage";
 import type { ConversationMessage } from "@/features/conversation/contracts/conversationTypes";
 import { useConversationMessages } from "@/features/conversation/hooks/useConversationMessages";
 import { clientConversationStore } from "@/features/conversation/storage/clientConversationStore";
@@ -176,8 +178,23 @@ const formatWorkspaceRunTimeLabel = (timestamp?: string) => {
 };
 
 const normalizeStreamConversationMessage = (
-  message: Parameters<typeof normalizeConversationMessage>[0],
-) => normalizeConversationMessage(message) as ConversationMessage;
+  message: WorkspaceRunMessageRead | Record<string, unknown>,
+): ConversationMessage => normalizeConversationMessage({ ...message });
+
+const toLegacyConversationMessage = (
+  message: ConversationMessage,
+): LegacyConversationMessage => ({
+  ...message,
+  sender: message.senderName,
+  contentBlocks: message.contentBlocks.filter(
+    (block): block is Record<string, unknown> =>
+      typeof block === "object" && block !== null && !Array.isArray(block),
+  ),
+});
+
+const toLegacyConversationMessages = (
+  messages: ConversationMessage[],
+): LegacyConversationMessage[] => messages.map(toLegacyConversationMessage);
 
 const applyConversationDelta = (
   messages: ConversationMessage[] | undefined,
@@ -502,7 +519,7 @@ export function AgentWorkspacePageContainer() {
         if (!identity.isAuthenticatedUser) {
           clientConversationStore.appendOrUpdateMessage(
             identity.virtualFlowId,
-            message,
+            toLegacyConversationMessage(message),
           );
         }
       } else if (normalizedEvent.kind === "message.delta") {
@@ -545,10 +562,12 @@ export function AgentWorkspacePageContainer() {
           ) as ConversationMessage[];
           clientConversationStore.setMessages(
             identity.virtualFlowId,
-            applyConversationDelta(
-              existingMessages,
-              partialMessage,
-              normalizedEvent.delta,
+            toLegacyConversationMessages(
+              applyConversationDelta(
+                existingMessages,
+                partialMessage,
+                normalizedEvent.delta,
+              ),
             ),
           );
         }
