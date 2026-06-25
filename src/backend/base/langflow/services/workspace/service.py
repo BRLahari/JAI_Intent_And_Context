@@ -6923,17 +6923,16 @@ class WorkspaceRunService:
         return key_match.group(1) if key_match else None
 
     @staticmethod
-    async def _run_has_visible_assistant_output_since(
+    async def _latest_visible_assistant_output_since(
         session: AsyncSession, run: WorkspaceRun, since_timestamp: datetime | None
-    ) -> bool:
-        if since_timestamp is None:
-            return await WorkspaceRunService._run_has_visible_assistant_output(session, run)
+    ) -> MessageTable | None:
+        stmt = select(MessageTable).where(
+            col(MessageTable.session_metadata)["workspace_run_id"].as_string() == str(run.id)
+        )
+        if since_timestamp is not None:
+            stmt = stmt.where(MessageTable.timestamp >= since_timestamp)
         messages = (
-            await session.exec(
-                select(MessageTable)
-                .where(col(MessageTable.session_metadata)["workspace_run_id"].as_string() == str(run.id))
-                .where(MessageTable.timestamp >= since_timestamp)
-            )
+            await session.exec(stmt.order_by(col(MessageTable.timestamp).desc(), col(MessageTable.id).desc()))
         ).all()
         for message in messages:
             if WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) != "assistant":
@@ -6942,8 +6941,58 @@ class WorkspaceRunService:
             if metadata.get("workspace_hidden") is True or metadata.get("workspaceHidden") is True:
                 continue
             if message.text and message.text.strip():
-                return True
-        return False
+                return message
+        return None
+
+    @staticmethod
+    def _workspace_memory_prompt_intent(prompt_text: str | None) -> tuple[bool, bool, bool]:
+        normalized_prompt = (prompt_text or "").lower()
+        is_retrieve_prompt = "retriev" in normalized_prompt or "recall" in normalized_prompt
+        is_clear_prompt = "clear" in normalized_prompt or "delete" in normalized_prompt
+        is_write_prompt = any(token in normalized_prompt for token in ("store", "write", "update", "save", "set"))
+        return is_retrieve_prompt, is_clear_prompt, is_write_prompt
+
+    @staticmethod
+    def _safe_workspace_memory_value_for_fallback(value: str | None) -> str | None:
+        if value is None:
+            return None
+        safe_value = WorkspaceRunService._safe_memory_value(str(value))
+        if (
+            not safe_value
+            or safe_value == _SSE_REDACTED_VALUE
+            or WorkspaceRunService._vertex_text_contains_sensitive_value(safe_value)
+        ):
+            return None
+        return safe_value
+
+    @staticmethod
+    def _workspace_memory_fallback_text_from_ledger_entry(
+        ledger_entry: WorkspaceMemoryLedgerEntryRead,
+        *,
+        fallback_kind: Literal["store", "recall", "clear"],
+    ) -> str | None:
+        safe_key = WorkspaceRunService._short_workspace_summary(str(ledger_entry.key), fallback="memory")
+        if not safe_key or safe_key == _SSE_REDACTED_VALUE:
+            return None
+        if fallback_kind == "clear":
+            return f"MEM_CLEARED: {safe_key}\nCompany data used: no."
+        safe_value = WorkspaceRunService._safe_workspace_memory_value_for_fallback(ledger_entry.value)
+        if safe_value is None:
+            return None
+        marker = "MEM_RECALLED" if fallback_kind == "recall" else "MEM_STORED"
+        return f"{marker}: {safe_key}={safe_value}\nCompany data used: no."
+
+    @staticmethod
+    def _workspace_memory_fallback_kind(
+        operation: str, *, is_retrieve_prompt: bool, is_clear_prompt: bool, is_write_prompt: bool
+    ) -> Literal["store", "recall", "clear"] | None:
+        if is_retrieve_prompt or operation in {"retrieve", "read", "recall"}:
+            return "recall"
+        if is_clear_prompt or operation in {"delete", "clear"}:
+            return "clear"
+        if is_write_prompt or operation in {"store", "stored", "write", "create", "created", "update", "upsert", "set"}:
+            return "store"
+        return None
 
     @staticmethod
     async def _build_safe_memory_fallback_message(
@@ -6952,13 +7001,16 @@ class WorkspaceRunService:
         run: WorkspaceRun,
         since_message_id_or_timestamp: UUID | datetime | MessageTable | str | None,
     ) -> str | None:
-        """Build a last-resort assistant message from a safe memory write in the current turn."""
+        """Build a last-resort assistant message from a safe memory operation in the current turn."""
         since_timestamp, prompt_text = await WorkspaceRunService._workspace_memory_fallback_turn_context(
             session, since_message_id_or_timestamp
         )
-        if await WorkspaceRunService._run_has_visible_assistant_output_since(session, run, since_timestamp):
-            return None
         wanted_key = WorkspaceRunService._requested_workspace_memory_key(prompt_text)
+        is_retrieve_prompt, is_clear_prompt, is_write_prompt = WorkspaceRunService._workspace_memory_prompt_intent(
+            prompt_text
+        )
+        if not any((is_retrieve_prompt, is_clear_prompt, is_write_prompt, wanted_key)):
+            return None
         stmt = (
             select(WorkspaceMemoryEntry)
             .where(WorkspaceMemoryEntry.run_id == run.id)
@@ -6972,24 +7024,24 @@ class WorkspaceRunService:
             if wanted_key and entry.key != wanted_key:
                 continue
             operation = (entry.operation or "").strip().lower()
-            if operation not in {"store", "stored", "write", "create", "created", "update", "upsert", "set"}:
+            fallback_kind = WorkspaceRunService._workspace_memory_fallback_kind(
+                operation,
+                is_retrieve_prompt=is_retrieve_prompt,
+                is_clear_prompt=is_clear_prompt,
+                is_write_prompt=is_write_prompt,
+            )
+            if fallback_kind is None:
                 continue
             try:
                 ledger_entry = WorkspaceRunService._build_memory_ledger_entry(current_user, run, entry)
             except HTTPException:
-                continue
-            if ledger_entry.value is None or ledger_entry.redacted_value is not None:
-                continue
-            safe_key = WorkspaceRunService._short_workspace_summary(str(ledger_entry.key), fallback="memory")
-            safe_value = WorkspaceRunService._safe_memory_value(str(ledger_entry.value))
-            if (
-                not safe_key
-                or not safe_value
-                or _SSE_REDACTED_VALUE in {safe_key, safe_value}
-                or WorkspaceRunService._vertex_text_contains_sensitive_value(safe_value)
-            ):
-                continue
-            return f"MEM_STORED: {safe_key}={safe_value}\nCompany data used: no."
+                return None
+            fallback_text = WorkspaceRunService._workspace_memory_fallback_text_from_ledger_entry(
+                ledger_entry, fallback_kind=fallback_kind
+            )
+            if fallback_text is None:
+                return None
+            return fallback_text
         return None
 
     @staticmethod
@@ -7011,6 +7063,23 @@ class WorkspaceRunService:
                 break
         if text is None:
             if current_user is not None:
+                since_timestamp, _ = await WorkspaceRunService._workspace_memory_fallback_turn_context(
+                    session, since_message_id_or_timestamp
+                )
+                existing_assistant_message = await WorkspaceRunService._latest_visible_assistant_output_since(
+                    session, run, since_timestamp
+                )
+                if existing_assistant_message is not None:
+                    emitted_message_ids.add(existing_assistant_message.id)
+                    state.visible_assistant_output_seen = True
+                    return [
+                        WorkspaceRunService._build_message_stream_envelope(
+                            "message.created", run, existing_assistant_message
+                        ),
+                        WorkspaceRunService._build_message_stream_envelope(
+                            "message.completed", run, existing_assistant_message
+                        ),
+                    ]
                 text = await WorkspaceRunService._build_safe_memory_fallback_message(
                     session, current_user, run, since_message_id_or_timestamp
                 )

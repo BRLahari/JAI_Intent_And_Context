@@ -7029,7 +7029,7 @@ async def test_workspace_memory_fallback_creates_assistant_message(
     assert assistant_messages[0].category == "message"
 
 
-async def test_workspace_memory_fallback_existing_assistant_prevents_duplication(
+async def test_workspace_memory_fallback_existing_assistant_completes_without_duplication(
     async_session: AsyncSession,
     workspace_run: WorkspaceRun,
     current_user: User,
@@ -7067,11 +7067,24 @@ async def test_workspace_memory_fallback_existing_assistant_prevents_duplication
     )
     await _persist(async_session, user_message, assistant_message, memory_entry)
 
-    text = await WorkspaceRunService._build_safe_memory_fallback_message(
-        async_session, current_user, workspace_run, user_message
+    envelopes = await WorkspaceRunService._synthesize_safe_fallback_assistant_output(
+        async_session,
+        workspace_run,
+        state=WorkspaceBuildStreamState(),
+        prompt_text=user_message.text,
+        current_user=current_user,
+        since_message_id_or_timestamp=user_message,
     )
 
-    assert text is None
+    assert [envelope["event"] for envelope in envelopes] == ["message.created", "message.completed"]
+    assert envelopes[0]["payload"]["id"] == str(assistant_message.id)
+    messages = (await async_session.exec(select(MessageTable))).all()
+    assistant_messages = [
+        message
+        for message in messages
+        if WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) == "assistant"
+    ]
+    assert assistant_messages == [assistant_message]
 
 
 async def test_workspace_memory_fallback_ignores_prior_turn_assistant_message(
@@ -7183,6 +7196,47 @@ async def test_workspace_memory_fallback_sensitive_scalar_value_does_not_leak(
     assert text is None
 
 
+async def test_workspace_memory_fallback_newest_requested_key_unsafe_stops_scan(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+    current_user: User,
+) -> None:
+    user_message = MessageTable(
+        text="store memory_key=memory_smoke_code",
+        sender="User",
+        sender_name="User",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+        session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
+    )
+    older_safe_entry = WorkspaceMemoryEntry(
+        run_id=workspace_run.id,
+        scope="user",
+        key="memory_smoke_code",
+        value="ORCHID-731",
+        operation="write",
+        created_at=user_message.timestamp + timedelta(seconds=1),
+    )
+    newer_restricted_entry = WorkspaceMemoryEntry(
+        run_id=workspace_run.id,
+        scope="user",
+        key="memory_smoke_code",
+        value="ORCHID-732",
+        operation="write",
+        metadata_json={"sensitive": True},
+        created_at=user_message.timestamp + timedelta(seconds=2),
+    )
+    await _persist(async_session, user_message, older_safe_entry, newer_restricted_entry)
+
+    text = await WorkspaceRunService._build_safe_memory_fallback_message(
+        async_session, current_user, workspace_run, user_message
+    )
+
+    assert text is None
+
+
 async def test_workspace_memory_fallback_prefers_requested_memory_key(
     async_session: AsyncSession,
     workspace_run: WorkspaceRun,
@@ -7221,6 +7275,65 @@ async def test_workspace_memory_fallback_prefers_requested_memory_key(
     )
 
     assert text == "MEM_STORED: memory_smoke_code=ORCHID-731\nCompany data used: no."
+
+
+async def test_workspace_memory_fallback_preserves_recall_and_clear_intent(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+    current_user: User,
+) -> None:
+    recall_message = MessageTable(
+        text="recall memory_key=memory_smoke_code",
+        sender="User",
+        sender_name="User",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+        session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
+    )
+    recall_entry = WorkspaceMemoryEntry(
+        run_id=workspace_run.id,
+        scope="user",
+        key="memory_smoke_code",
+        value="ORCHID-731",
+        operation="read",
+        created_at=recall_message.timestamp + timedelta(seconds=1),
+    )
+    await _persist(async_session, recall_message, recall_entry)
+
+    recalled_text = await WorkspaceRunService._build_safe_memory_fallback_message(
+        async_session, current_user, workspace_run, recall_message
+    )
+
+    assert recalled_text == "MEM_RECALLED: memory_smoke_code=ORCHID-731\nCompany data used: no."
+
+    clear_message = MessageTable(
+        text="clear memory_key=memory_smoke_code",
+        sender="User",
+        sender_name="User",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+        session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
+        timestamp=recall_message.timestamp + timedelta(minutes=1),
+    )
+    clear_entry = WorkspaceMemoryEntry(
+        run_id=workspace_run.id,
+        scope="user",
+        key="memory_smoke_code",
+        value="",
+        operation="clear",
+        created_at=clear_message.timestamp + timedelta(seconds=1),
+    )
+    await _persist(async_session, clear_message, clear_entry)
+
+    cleared_text = await WorkspaceRunService._build_safe_memory_fallback_message(
+        async_session, current_user, workspace_run, clear_message
+    )
+
+    assert cleared_text == "MEM_CLEARED: memory_smoke_code\nCompany data used: no."
 
 
 async def test_workspace_memory_fallback_no_memory_returns_none(
