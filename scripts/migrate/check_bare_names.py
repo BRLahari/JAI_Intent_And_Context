@@ -54,6 +54,7 @@ DEFAULT_COMPONENT_ROOTS = (
 
 # A class is "ambiguous" if it lives in this many or more bundle folders.
 _AMBIGUITY_THRESHOLD = 2
+_REMOVED_MIGRATION_TARGETS = frozenset({"ext:workspace:WorkspaceMemoryProbe@official"})
 
 
 def _iter_component_files(roots: Iterable[Path]) -> Iterable[Path]:
@@ -154,6 +155,8 @@ def find_violations(
     """Return human-readable violation messages, one per bad entry."""
     violations: list[str] = []
     for entry in bare_name_entries:
+        if entry.get("target") in _REMOVED_MIGRATION_TARGETS:
+            continue
         name = entry["bare_class_name"]
         bundles = class_to_bundles.get(name, set())
         if not bundles:
