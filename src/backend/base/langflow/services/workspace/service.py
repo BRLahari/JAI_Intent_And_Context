@@ -6825,16 +6825,16 @@ class WorkspaceRunService:
     ) -> None:
         event = str(envelope.get("event") or "")
         state.event_counts[event] = state.event_counts.get(event, 0) + 1
-        if event == "message.delta" and WorkspaceRunService._envelope_has_visible_assistant_output(
-            envelope, prompt_text
-        ):
-            state.visible_assistant_output_seen = True
-            state.message_delta_count += 1
+        if event == "message.delta":
             payload = envelope.get("payload")
             delta = payload.get("delta") if isinstance(payload, dict) else None
-            if isinstance(delta, str) and delta.strip():
-                state.last_message_delta_text = delta
+            if isinstance(delta, str) and delta and not WorkspaceRunService._is_prompt_echo_text(delta, prompt_text):
                 state.accumulated_message_delta_text += delta
+            if WorkspaceRunService._envelope_has_visible_assistant_output(envelope, prompt_text):
+                state.visible_assistant_output_seen = True
+                state.message_delta_count += 1
+                if isinstance(delta, str) and delta.strip():
+                    state.last_message_delta_text = delta
         elif event == "message.created" and WorkspaceRunService._is_assistant_message_envelope(envelope):
             if WorkspaceRunService._envelope_has_visible_assistant_output(envelope, prompt_text):
                 state.visible_assistant_output_seen = True
@@ -7192,6 +7192,54 @@ class WorkspaceRunService:
         return message
 
     @staticmethod
+    async def _stamp_existing_workspace_assistant_message_for_turn(
+        session: AsyncSession,
+        current_user: User,
+        run: WorkspaceRun,
+        user_message: MessageTable,
+        message: MessageTable,
+        *,
+        source: str,
+        complete: bool = True,
+    ) -> MessageTable:
+        metadata = dict(message.session_metadata) if isinstance(message.session_metadata, dict) else {}
+        metadata.update(
+            {
+                "workspace_run_id": str(run.id),
+                "user_id": str(current_user.id),
+                "parent_message_id": str(user_message.id),
+                "workspace_turn_id": str(user_message.id),
+                "source": source,
+            }
+        )
+        metadata.pop("workspace_hidden", None)
+        metadata.pop("workspaceHidden", None)
+        properties = dict(message.properties) if isinstance(message.properties, dict) else {}
+        properties.update({"state": "complete" if complete else "streaming", "source_event": source})
+        message.run_id = run.id
+        message.flow_id = run.flow_id
+        message.session_id = run.session_id or WorkspaceRunService._make_session_id(run.id)
+        message.sender = message.sender or "Machine"
+        message.sender_name = message.sender_name or "AI"
+        message.category = "message"
+        message.properties = properties
+        message.session_metadata = metadata
+        text = message.text.strip() if isinstance(message.text, str) else ""
+        blocks = message.content_blocks if isinstance(message.content_blocks, list) else []
+        if text and not any(
+            isinstance(block, dict)
+            and str(block.get("title") or "").strip().lower() == "output"
+            and str(block.get("type") or "").strip().lower() == "text"
+            for block in blocks
+        ):
+            blocks = [*blocks, WorkspaceRunService._workspace_output_text_block(text)]
+        message.content_blocks = blocks
+        session.add(message)
+        await session.commit()
+        await session.refresh(message)
+        return message
+
+    @staticmethod
     async def _synthesize_safe_fallback_assistant_output(
         session: AsyncSession,
         run: WorkspaceRun,
@@ -7223,8 +7271,10 @@ class WorkspaceRunService:
                     WorkspaceRunService._build_message_stream_envelope("message.created", run, existing_turn_message),
                     WorkspaceRunService._build_message_stream_envelope("message.completed", run, existing_turn_message),
                 ]
-        existing_assistant_message = await WorkspaceRunService._latest_visible_assistant_output_since(
-            session, run, since_timestamp
+        existing_assistant_message = (
+            await WorkspaceRunService._latest_visible_assistant_output_since(session, run, since_timestamp)
+            if since_timestamp is not None
+            else None
         )
         if existing_assistant_message is not None:
             emitted_message_ids.add(existing_assistant_message.id)
@@ -7318,13 +7368,27 @@ class WorkspaceRunService:
             return []
         if current_user is None or user_message is None:
             return []
-        text = state.accumulated_message_delta_text.strip()
+        text = state.accumulated_message_delta_text
         if WorkspaceRunService._is_prompt_echo_text(text, prompt_text):
             return []
         existing = await WorkspaceRunService._find_workspace_assistant_message_for_turn(session, run, user_message)
         if existing is not None and (existing.text or "").strip():
             emitted_message_ids.add(existing.id)
             return []
+        same_text_message = await WorkspaceRunService._latest_visible_assistant_output_since(
+            session, run, WorkspaceRunService._normalize_datetime(user_message.timestamp)
+        )
+        if same_text_message is not None and _normalized_workspace_message_text(
+            same_text_message.text
+        ) == _normalized_workspace_message_text(text):
+            message = await WorkspaceRunService._stamp_existing_workspace_assistant_message_for_turn(
+                session, current_user, run, user_message, same_text_message, source="token_stream", complete=True
+            )
+            emitted_message_ids.add(message.id)
+            return [
+                WorkspaceRunService._build_message_stream_envelope("message.created", run, message),
+                WorkspaceRunService._build_message_stream_envelope("message.completed", run, message),
+            ]
         message = await WorkspaceRunService.upsert_workspace_assistant_message_for_turn(
             session,
             current_user,

@@ -9117,3 +9117,120 @@ async def test_workspace_build_queue_final_text_update_allows_mixed_agent_steps_
     assert persisted is not None
     assert persisted.text == "Final answer with diagnostics"
     assert persisted.session_metadata.get("workspace_hidden") is not True
+
+
+async def test_token_stream_persistence_reuses_suppressed_same_text_final_message(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+    current_user: User,
+) -> None:
+    user_message = MessageTable(
+        text="stream then final",
+        sender="User",
+        sender_name="User",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+        session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
+    )
+    final_message = MessageTable(
+        text="streamed final",
+        sender="Machine",
+        sender_name="AI",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        run_id=workspace_run.id,
+        content_blocks=[],
+        category="message",
+        session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
+        timestamp=user_message.timestamp + timedelta(seconds=1),
+    )
+    await _persist(async_session, user_message, final_message)
+    state = WorkspaceBuildStreamState(
+        visible_assistant_output_seen=True,
+        message_delta_count=1,
+        accumulated_message_delta_text="streamed final",
+    )
+
+    envelopes = await WorkspaceRunService._persist_token_stream_assistant_output_if_needed(
+        async_session,
+        workspace_run,
+        state=state,
+        prompt_text=user_message.text,
+        current_user=current_user,
+        user_message=user_message,
+        emitted_message_ids=set(),
+    )
+
+    created = [envelope for envelope in envelopes if envelope["event"] == "message.created"]
+    assert len(created) == 1
+    assert created[0]["payload"]["id"] == str(final_message.id)
+    await async_session.refresh(final_message)
+    assert final_message.session_metadata["workspace_turn_id"] == str(user_message.id)
+    count = (await async_session.exec(select(func.count()).select_from(MessageTable))).one()
+    assert count == 2
+
+
+async def test_safe_fallback_does_not_reuse_old_output_without_turn_cursor(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+    current_user: User,
+) -> None:
+    old_message = MessageTable(
+        text="old assistant answer",
+        sender="Machine",
+        sender_name="AI",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        run_id=workspace_run.id,
+        content_blocks=[],
+        category="message",
+        session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
+    )
+    await _persist(async_session, old_message)
+
+    envelopes = await WorkspaceRunService._synthesize_safe_fallback_assistant_output(
+        async_session,
+        workspace_run,
+        state=WorkspaceBuildStreamState(),
+        prompt_text="new prompt",
+        current_user=current_user,
+    )
+
+    assert envelopes == []
+
+
+async def test_token_stream_persistence_preserves_whitespace_delta_boundaries(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+    current_user: User,
+) -> None:
+    user_message = MessageTable(
+        text="preserve spaces",
+        sender="User",
+        sender_name="User",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+        session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
+    )
+    await _persist(async_session, user_message)
+
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {"event": "token", "data": "Hello"},
+            {"event": "token", "data": "\n"},
+            {"event": "token", "data": " world"},
+            {"event": "end", "data": {}},
+        ],
+        current_user=current_user,
+        since_message_id_or_timestamp=user_message,
+    )
+
+    created = [envelope for envelope in envelopes if envelope["event"] == "message.created"]
+    assert len(created) == 1
+    assert created[0]["payload"]["text"] == "Hello\n world"
