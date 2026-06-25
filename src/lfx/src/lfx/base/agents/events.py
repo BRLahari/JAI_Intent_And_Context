@@ -227,7 +227,7 @@ def _trim_promoted_tool_text(text: str) -> str:
     return text.strip()[:MAX_PROMOTED_TOOL_OUTPUT_LENGTH].strip()
 
 
-def _extract_safe_text_from_tool_output(output: Any) -> str:
+def _extract_tool_output_text(output: Any) -> str:
     """Extract safe display text from known textual tool-output shapes.
 
     This deliberately does not stringify arbitrary mappings/sequences wholesale. Only
@@ -239,7 +239,7 @@ def _extract_safe_text_from_tool_output(output: Any) -> str:
     if isinstance(output, list):
         text_parts: list[str] = []
         for item in output:
-            item_text = _extract_safe_text_from_tool_output(item)
+            item_text = _extract_tool_output_text(item)
             if item_text:
                 text_parts.append(item_text)
         combined = "\n".join(text_parts)
@@ -249,11 +249,14 @@ def _extract_safe_text_from_tool_output(output: Any) -> str:
         # Structured error result shape: {"ok": false, "error": {"message": "..."}}
         if output.get("ok") is False and isinstance(output.get("error"), dict):
             error_message = output["error"].get("message")
-            return _extract_safe_text_from_tool_output(error_message)
+            return _extract_tool_output_text(error_message)
+        if isinstance(output.get("error"), dict):
+            error_message = output["error"].get("message")
+            return _extract_tool_output_text(error_message)
 
         for key in ("text", "content", "message", "output", "result"):
             if key in output:
-                return _extract_safe_text_from_tool_output(output.get(key))
+                return _extract_tool_output_text(output.get(key))
 
     return ""
 
@@ -269,7 +272,7 @@ def _extract_tool_output_text_from_content_blocks(content_blocks: list[ContentBl
         for content in reversed(contents):
             if not isinstance(content, ToolContent):
                 continue
-            output_text = _extract_safe_text_from_tool_output(getattr(content, "output", None))
+            output_text = _extract_tool_output_text(getattr(content, "output", None))
             if output_text:
                 return output_text
     return ""
@@ -295,17 +298,19 @@ def _has_matching_output_text_content(content_blocks: list[ContentBlock] | None,
     return False
 
 
-def _append_output_text_content_block(agent_message: Message, text: str) -> None:
-    """Append a normal Output text block for promoted tool output if one is missing."""
-    if not text or _has_matching_output_text_content(agent_message.content_blocks, text):
+def _ensure_output_text_content(agent_message: Message, text: str, start_time: float) -> None:
+    """Ensure a normal Output text block exists for promoted tool output."""
+    if not text:
         return
     if not agent_message.content_blocks:
         agent_message.content_blocks = [ContentBlock(title="Agent Steps", contents=[])]
+    if _has_matching_output_text_content(agent_message.content_blocks, text):
+        return
     agent_message.content_blocks[0].contents.append(
         TextContent(
             type="text",
             text=text,
-            duration=None,
+            duration=_calculate_duration(start_time),
             header={"title": "Output", "icon": "MessageSquare"},
         )
     )
@@ -596,9 +601,10 @@ async def process_agent_events(
         if not agent_message.text:
             agent_message.text = _extract_output_text_from_content_blocks(agent_message.content_blocks)
         if not agent_message.text:
-            agent_message.text = _extract_tool_output_text_from_content_blocks(agent_message.content_blocks)
-            if agent_message.text:
-                _append_output_text_content_block(agent_message, agent_message.text)
+            tool_output_text = _extract_tool_output_text_from_content_blocks(agent_message.content_blocks)
+            if tool_output_text:
+                agent_message.text = tool_output_text
+                _ensure_output_text_content(agent_message, tool_output_text, start_time)
         # Final DB update with the complete message (skip_db_update=False by default)
         agent_message = await send_message_callback(message=agent_message)
     except Exception as e:
