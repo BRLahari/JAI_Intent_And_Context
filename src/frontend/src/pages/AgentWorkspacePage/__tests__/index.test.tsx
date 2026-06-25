@@ -2575,8 +2575,8 @@ describe("AgentWorkspacePage", () => {
             ? buildWorkspaceRunDetail({
                 id: "run-persisted-1",
                 agentName: "Revenue agent",
-                status: "RUNNING",
-                display: { statusText: "RUNNING" },
+                status: "BLOCKED",
+                display: { statusText: "BLOCKED" },
               })
             : undefined,
         isLoading: false,
@@ -2590,7 +2590,7 @@ describe("AgentWorkspacePage", () => {
             runId: "run-persisted-1",
             isLocalShell: false,
             agentName: "Revenue agent",
-            status: "RUNNING",
+            status: "BLOCKED",
           }),
         ],
         nextCursor: null,
@@ -9608,11 +9608,26 @@ describe("AgentWorkspacePage", () => {
           buildSharedSession("persisted-1", "Persisted shared session", {
             runId: "run-persisted-1",
             isLocalShell: false,
+            status: "BLOCKED",
           }),
         ],
         nextCursor: null,
       },
     });
+    mockUseGetWorkspaceRunDetail.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId === "run-persisted-1" && options?.enabled !== false
+            ? buildWorkspaceRunDetail({
+                id: "run-persisted-1",
+                status: "BLOCKED",
+                display: { statusText: "BLOCKED" },
+              })
+            : undefined,
+        isLoading: false,
+        refetch: mockRefetchWorkspaceRunDetail,
+      }),
+    );
 
     render(<AgentWorkspacePage />);
 
@@ -10712,11 +10727,26 @@ describe("AgentWorkspacePage", () => {
           buildSharedSession("persisted-1", "Persisted shared session", {
             runId: "run-persisted-1",
             isLocalShell: false,
+            status: "BLOCKED",
           }),
         ],
         nextCursor: null,
       },
     });
+    mockUseGetWorkspaceRunDetail.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId === "run-persisted-1" && options?.enabled !== false
+            ? buildWorkspaceRunDetail({
+                id: "run-persisted-1",
+                status: "BLOCKED",
+                display: { statusText: "BLOCKED" },
+              })
+            : undefined,
+        isLoading: false,
+        refetch: mockRefetchWorkspaceRunDetail,
+      }),
+    );
 
     render(<AgentWorkspacePage />);
 

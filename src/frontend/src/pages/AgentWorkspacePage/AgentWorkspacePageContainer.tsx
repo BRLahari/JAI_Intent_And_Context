@@ -1660,12 +1660,16 @@ export function AgentWorkspacePageContainer() {
   const handleSubmitPrompt = promptExecution.submitPrompt;
 
   const shouldBlockSharedPromptSubmit = useCallback(() => {
+    if (selectedWorkspaceRun?.status === "RUNNING") {
+      return true;
+    }
+
     if (!selectedSession?.isLocalShell) {
       return false;
     }
 
     return pendingPromotionSessionIdsRef.current.has(selectedSession.id);
-  }, [selectedSession]);
+  }, [selectedSession, selectedWorkspaceRun?.status]);
 
   // TopBar Run and composer Send intentionally call the same prompt execution path.
   const promptComposer = useWorkspacePromptComposer({
