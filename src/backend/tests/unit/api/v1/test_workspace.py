@@ -9234,3 +9234,63 @@ async def test_token_stream_persistence_preserves_whitespace_delta_boundaries(
     created = [envelope for envelope in envelopes if envelope["event"] == "message.created"]
     assert len(created) == 1
     assert created[0]["payload"]["text"] == "Hello\n world"
+
+
+def test_workspace_tool_result_json_allow_formats_canonical_plain_text() -> None:
+    candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(
+        '{"ok":true,"message":"SMOKE_POLICY_ALLOWED: access granted","evidence_scheduled":false}'
+    )
+
+    assert candidate is not None
+    assert candidate.text == "SMOKE_POLICY_ALLOWED: access granted"
+    assert WorkspaceRunService._format_workspace_assistant_candidate(candidate) == (
+        "SMOKE_POLICY_ALLOWED: access granted\nCompany data used: no."
+    )
+    assert "{" not in candidate.text
+
+
+def test_workspace_tool_result_json_evidence_formats_company_data_yes() -> None:
+    candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(
+        '{"ok":true,"message":"SMOKE_POLICY_ALLOWED: access granted","evidence_scheduled":true}'
+    )
+
+    assert candidate is not None
+    assert candidate.text == "SMOKE_POLICY_ALLOWED: access granted"
+    assert WorkspaceRunService._format_workspace_assistant_candidate(candidate) == (
+        "SMOKE_POLICY_ALLOWED: access granted\nCompany data used: yes."
+    )
+
+
+def test_workspace_tool_result_structured_deny_uses_error_message() -> None:
+    candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(
+        {"ok": False, "error": {"message": "SMOKE_POLICY_DENIED: blocked"}}
+    )
+
+    assert candidate is not None
+    assert candidate.outcome == "policy_denied"
+    assert candidate.company_data_used is False
+    assert WorkspaceRunService._format_workspace_assistant_candidate(candidate) == (
+        "SMOKE_POLICY_DENIED: blocked\nCompany data used: no."
+    )
+
+
+def test_workspace_safe_tool_result_state_deduplicates_canonical_candidates() -> None:
+    state = WorkspaceBuildStreamState()
+    payload = '{"ok":true,"message":"SMOKE_POLICY_ALLOWED: access granted","evidence_scheduled":false}'
+    candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(payload)
+
+    WorkspaceRunService._remember_safe_tool_result(state, candidate)
+    WorkspaceRunService._remember_safe_tool_result(state, candidate)
+
+    assert len(state.safe_tool_result_candidates) == 1
+    assert state.safe_tool_result_texts == ["SMOKE_POLICY_ALLOWED: access granted"]
+    assert state.policy_result_texts == ["SMOKE_POLICY_ALLOWED: access granted"]
+    assert payload not in state.safe_tool_result_texts
+
+
+def test_workspace_raw_json_control_payload_is_not_visible_candidate() -> None:
+    candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(
+        '{"payload":{"tool":"workspace_smoke_policy_probe"},"status":"ok"}'
+    )
+
+    assert candidate is None
