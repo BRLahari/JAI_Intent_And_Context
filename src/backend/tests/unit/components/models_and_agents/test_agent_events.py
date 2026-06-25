@@ -47,6 +47,20 @@ def create_mock_send_message():
     return AsyncMock(side_effect=mock_send_message)
 
 
+def create_tracking_send_message():
+    """Track process_agent_events persistence calls while simulating DB ID assignment."""
+    calls = []
+
+    async def mock_send_message(message, skip_db_update=False):  # noqa: FBT002
+        snapshot = Message(**message.model_dump())
+        calls.append({"message": snapshot, "skip_db_update": skip_db_update})
+        if len(calls) == 1:
+            message.data["id"] = "test-message-id"
+        return message
+
+    return AsyncMock(side_effect=mock_send_message), calls
+
+
 @pytest.mark.asyncio
 async def test_chain_start_event():
     """Test handling of on_chain_start event."""
@@ -1169,6 +1183,94 @@ async def test_input_block_user_prompt_is_not_promoted_without_output():
     result = await process_agent_events(create_event_iterator(events), agent_message, send_message)
 
     assert result.text == ""
+
+
+def _events_for_tool_output_fallback(
+    tool_output: Any | None = None, tool_input: Any | None = None
+) -> list[dict[str, Any]]:
+    end_data = {} if tool_output is None else {"output": tool_output}
+    return [
+        {
+            "event": "on_tool_start",
+            "name": "Workspace Observation Tool",
+            "run_id": "run-1",
+            "data": {"input": tool_input if tool_input is not None else {"query": "side effect only"}},
+        },
+        {
+            "event": "on_tool_end",
+            "name": "Workspace Observation Tool",
+            "run_id": "run-1",
+            "data": end_data,
+        },
+    ]
+
+
+def _assert_final_text_was_persisted_only_in_final_message(calls: list[dict[str, Any]], expected_text: str) -> None:
+    assert calls, "send_message_callback should have been called"
+    final_call = calls[-1]
+    assert final_call["skip_db_update"] is False
+    assert final_call["message"].text == expected_text
+
+    tool_end_calls = calls[1:-1]
+    assert tool_end_calls, "expected a skip_db_update call from handle_on_tool_end"
+    assert all(call["skip_db_update"] is True for call in tool_end_calls)
+    assert all(call["message"].text != expected_text for call in tool_end_calls)
+
+
+@pytest.mark.parametrize(
+    ("tool_output", "expected"),
+    [
+        ("SMOKE_POLICY_ALLOWED: yes\nCompany data used: no.", "SMOKE_POLICY_ALLOWED: yes\nCompany data used: no."),
+        ("SMOKE_POLICY_DENIED: yes\nCompany data used: no.", "SMOKE_POLICY_DENIED: yes\nCompany data used: no."),
+        ({"ok": False, "error": {"message": "SMOKE_POLICY_DENIED: yes"}}, "SMOKE_POLICY_DENIED: yes"),
+        ({"error": {"message": "SMOKE_POLICY_DENIED: yes"}}, "SMOKE_POLICY_DENIED: yes"),
+        (
+            "MEM_STORED: memory_smoke_code=ORCHID-731\nCompany data used: no.",
+            "MEM_STORED: memory_smoke_code=ORCHID-731\nCompany data used: no.",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_process_agent_events_promotes_safe_tool_outputs_without_agent_finish(tool_output, expected):
+    send_message, calls = create_tracking_send_message()
+    agent_message = Message(
+        sender=MESSAGE_SENDER_AI,
+        sender_name="Agent",
+        content_blocks=[ContentBlock(title="Agent Steps", contents=[])],
+    )
+
+    result = await process_agent_events(
+        create_event_iterator(_events_for_tool_output_fallback(tool_output)), agent_message, send_message
+    )
+
+    assert result.text == expected
+    _assert_final_text_was_persisted_only_in_final_message(calls, expected)
+
+
+@pytest.mark.parametrize(
+    ("tool_output", "tool_input"),
+    [
+        ({"raw": {"payload": "hidden"}}, {"query": "do not promote me"}),
+        (None, {"query": "SMOKE_POLICY_ALLOWED: yes\nCompany data used: no."}),
+        ({"raw": {"payload": "hidden"}}, {"query": "SMOKE_POLICY_DENIED: yes\nCompany data used: no."}),
+    ],
+)
+@pytest.mark.asyncio
+async def test_process_agent_events_does_not_promote_raw_output_or_tool_input(tool_output, tool_input):
+    send_message, calls = create_tracking_send_message()
+    agent_message = Message(
+        sender=MESSAGE_SENDER_AI,
+        sender_name="Agent",
+        content_blocks=[ContentBlock(title="Agent Steps", contents=[])],
+    )
+
+    result = await process_agent_events(
+        create_event_iterator(_events_for_tool_output_fallback(tool_output, tool_input)), agent_message, send_message
+    )
+
+    assert result.text == ""
+    assert calls[-1]["skip_db_update"] is False
+    assert all(call["message"].text == "" for call in calls)
 
 
 @pytest.mark.asyncio
