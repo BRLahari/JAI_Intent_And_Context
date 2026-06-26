@@ -22,6 +22,7 @@ module.exports = {
       "<rootDir>/src/__mocks__/react-syntax-highlighter.js",
     "^react-syntax-highlighter/dist/cjs/styles/prism$":
       "<rootDir>/src/__mocks__/react-syntax-highlighter-styles/prism.js",
+    "^uuid$": "<rootDir>/src/__mocks__/uuid.js",
   },
   setupFilesAfterEnv: ["<rootDir>/src/setupTests.ts"],
   setupFiles: ["<rootDir>/jest.setup.js"],
