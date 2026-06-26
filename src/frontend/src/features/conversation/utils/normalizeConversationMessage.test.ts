@@ -112,6 +112,34 @@ describe("normalizeConversationMessage", () => {
     ).toBe(false);
   });
 
+
+  it.each([
+    ["SMOKE_POLICY_ALLOWED: access granted\nCompany data used: no."],
+    ["SMOKE_POLICY_ALLOWED: access granted\nCompany data used: yes."],
+    ["SMOKE_POLICY_DENIED: blocked\nCompany data used: no."],
+  ])("keeps canonical workspace assistant policy text renderable", (text) => {
+    expect(getSafeConversationText(text)).toBe(text);
+    expect(
+      isRenderableConversationMessage(
+        normalizeConversationMessage({
+          id: "workspace-policy-message",
+          session_id: "session-1",
+          sender: "assistant",
+          text,
+          category: "message",
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it("continues to hide raw workspace tool-result JSON wrappers", () => {
+    expect(
+      getSafeConversationText(
+        '{"ok":true,"message":"SMOKE_POLICY_ALLOWED: access granted","evidence_scheduled":false}',
+      ),
+    ).toBeUndefined();
+  });
+
   it("keeps streaming empty assistant messages renderable", () => {
     expect(
       isRenderableConversationMessage(

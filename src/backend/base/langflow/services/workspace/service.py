@@ -499,9 +499,18 @@ class WorkspaceStreamRunContinuationAdapter:
         return run.status in _TERMINAL_RUN_STATUSES
 
 
+@dataclass(frozen=True)
+class WorkspaceAssistantCandidate:
+    text: str
+    company_data_used: bool | None = None
+    outcome: Literal["success", "policy_denied"] = "success"
+    source: str = "tool_output"
+
+
 @dataclass
 class WorkspaceBuildStreamState:
     visible_assistant_output_seen: bool = False
+    safe_tool_result_candidates: list[WorkspaceAssistantCandidate] = field(default_factory=list)
     safe_tool_result_texts: list[str] = field(default_factory=list)
     memory_result_texts: list[str] = field(default_factory=list)
     policy_result_texts: list[str] = field(default_factory=list)
@@ -6565,7 +6574,7 @@ class WorkspaceRunService:
                     "endVertex",
                 } and not WorkspaceRunService._is_user_build_message(data):
                     WorkspaceRunService._remember_safe_tool_result(
-                        state, WorkspaceRunService._extract_safe_workspace_visible_output(data)
+                        state, WorkspaceRunService._extract_safe_workspace_assistant_candidate(data)
                     )
                 if event_type == "token":
                     envelope = WorkspaceRunService._build_message_delta_envelope(run, raw_data)
@@ -6648,6 +6657,16 @@ class WorkspaceRunService:
                     yield envelope
                 elif event_type == "error":
                     state.error_seen = True
+                    policy_denial_candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(data)
+                    if policy_denial_candidate is None:
+                        policy_denial_candidate = next(
+                            (
+                                candidate
+                                for candidate in reversed(state.safe_tool_result_candidates)
+                                if candidate.outcome == "policy_denied" or "SMOKE_POLICY_DENIED" in candidate.text
+                            ),
+                            None,
+                        )
                     data = await WorkspaceRunService._map_inline_custom_component_error(
                         session=session,
                         run=run,
@@ -6666,13 +6685,43 @@ class WorkspaceRunService:
                             summary=str(data["reason"]),
                         )
                         trace_envelope = WorkspaceRunService._build_run_event_stream_envelope(trace_event)
+                    denial_envelopes: list[dict[str, Any]] = []
+                    if (
+                        policy_denial_candidate is not None
+                        and current_user is not None
+                        and isinstance(since_message_id_or_timestamp, MessageTable)
+                        and (
+                            policy_denial_candidate.outcome == "policy_denied"
+                            or "SMOKE_POLICY_DENIED" in policy_denial_candidate.text
+                        )
+                    ):
+                        denial_text = WorkspaceRunService._format_workspace_assistant_candidate(policy_denial_candidate)
+                        denial_message = await WorkspaceRunService.upsert_workspace_assistant_message_for_turn(
+                            session,
+                            current_user,
+                            run,
+                            since_message_id_or_timestamp,
+                            text=denial_text,
+                            source="policy_denial",
+                            complete=True,
+                        )
+                        emitted_message_ids.add(denial_message.id)
+                        denial_envelopes = [
+                            WorkspaceRunService._build_message_stream_envelope("message.created", run, denial_message),
+                            WorkspaceRunService._build_message_stream_envelope(
+                                "message.completed", run, denial_message
+                            ),
+                        ]
                     error_event = await WorkspaceRunService._mark_run_failed(
                         session,
                         run,
                         summary="Workspace run message build failed",
                         error_payload=data,
                     )
-                    error_envelopes = [WorkspaceRunService._build_workspace_error_envelope(run, data)]
+                    error_envelopes = [
+                        *denial_envelopes,
+                        WorkspaceRunService._build_workspace_error_envelope(run, data),
+                    ]
                     if trace_envelope is not None:
                         error_envelopes.append(trace_envelope)
                     error_envelopes.append(WorkspaceRunService._build_run_event_stream_envelope(error_event))
@@ -6860,7 +6909,7 @@ class WorkspaceRunService:
         return {
             "visible_assistant_output_seen": state.visible_assistant_output_seen,
             "suppressed_prompt_echo_count": state.suppressed_prompt_echo_count,
-            "safe_tool_result_count": len(state.safe_tool_result_texts),
+            "safe_tool_result_count": len(state.safe_tool_result_candidates),
             "memory_result_count": len(state.memory_result_texts),
             "policy_result_count": len(state.policy_result_texts),
             "evidence_result_count": len(state.evidence_result_texts),
@@ -6879,14 +6928,29 @@ class WorkspaceRunService:
         }
 
     @staticmethod
-    def _remember_safe_tool_result(state: WorkspaceBuildStreamState | None, text: str | None) -> None:
-        if state is None or not text:
+    def _remember_safe_tool_result(
+        state: WorkspaceBuildStreamState | None, candidate: WorkspaceAssistantCandidate | None
+    ) -> None:
+        if state is None or candidate is None:
             return
-        text = text.strip()
+        text = candidate.text.strip()[:10000]
         if not text or not WorkspaceRunService._safe_workspace_visible_text_can_be_visible(text):
             return
-        if not WorkspaceRunService._text_contains_safe_workspace_marker(text):
+        if candidate.outcome != "policy_denied" and not WorkspaceRunService._text_contains_safe_workspace_marker(text):
             return
+        candidate = WorkspaceAssistantCandidate(
+            text=text,
+            company_data_used=candidate.company_data_used,
+            outcome=candidate.outcome,
+            source=candidate.source,
+        )
+        key = (_normalized_workspace_message_text(text), candidate.company_data_used, candidate.outcome)
+        existing_keys = {
+            (_normalized_workspace_message_text(item.text), item.company_data_used, item.outcome)
+            for item in state.safe_tool_result_candidates
+        }
+        if key not in existing_keys:
+            state.safe_tool_result_candidates.append(candidate)
         if text not in state.safe_tool_result_texts:
             state.safe_tool_result_texts.append(text)
         if (
@@ -7294,14 +7358,26 @@ class WorkspaceRunService:
         # 4. Last-resort tool output fallback, using only captured safe visible text.
         if not text:
             source = "tool_output_fallback"
-            for candidate in reversed(state.safe_tool_result_texts):
-                if not WorkspaceRunService._is_prompt_echo_text(candidate, prompt_text):
-                    text = candidate.strip()
+            for candidate in reversed(state.safe_tool_result_candidates):
+                if not WorkspaceRunService._is_prompt_echo_text(candidate.text, prompt_text):
+                    text = WorkspaceRunService._format_workspace_assistant_candidate(candidate)
                     break
+            if not text:
+                for legacy_text in reversed(state.safe_tool_result_texts):
+                    candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(legacy_text)
+                    if candidate is not None and not WorkspaceRunService._is_prompt_echo_text(
+                        candidate.text, prompt_text
+                    ):
+                        text = WorkspaceRunService._format_workspace_assistant_candidate(candidate)
+                        break
 
         if not text or WorkspaceRunService._is_prompt_echo_text(text, prompt_text):
             return []
-        text = WorkspaceRunService._workspace_smoke_text_with_required_suffix(text)
+        text_candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(text)
+        if text_candidate is not None:
+            text = WorkspaceRunService._format_workspace_assistant_candidate(text_candidate)
+        elif text.startswith(("{", "[")) or not WorkspaceRunService._safe_workspace_visible_text_can_be_visible(text):
+            return []
 
         if current_user is None or user_message is None:
             return []
@@ -7343,11 +7419,19 @@ class WorkspaceRunService:
         )
 
     @staticmethod
-    def _workspace_smoke_text_with_required_suffix(text: str) -> str:
-        stripped = text.strip()
-        if "Company data used:" in stripped:
+    def _format_workspace_assistant_candidate(candidate: WorkspaceAssistantCandidate) -> str:
+        stripped = candidate.text.strip()[:10000]
+        if re.search(r"(?im)^\s*Company data used:\s*(yes|no)\.?\s*$", stripped):
             return stripped
-        if WorkspaceRunService._workspace_text_is_smoke_marker(stripped):
+        company_data_used = candidate.company_data_used
+        if company_data_used is None and (
+            any(marker in stripped for marker in ("MEM_STORED", "MEM_RECALLED", "MEM_CLEARED", "SMOKE_POLICY_ALLOWED"))
+            or candidate.outcome == "policy_denied"
+        ):
+            company_data_used = False
+        if company_data_used is True:
+            return f"{stripped}\nCompany data used: yes."
+        if company_data_used is False:
             return f"{stripped}\nCompany data used: no."
         return stripped
 
@@ -7565,7 +7649,8 @@ class WorkspaceRunService:
             if (
                 existing_actor == "assistant"
                 and not WorkspaceRunService._is_user_build_message(data)
-                and WorkspaceRunService._extract_safe_workspace_visible_output({"text": existing_text})
+                and existing_text.strip()
+                and WorkspaceRunService._safe_vertex_text_can_be_visible(existing_text)
             ):
                 existing_message = await WorkspaceRunService._update_message_from_build_data(
                     session, run, existing_message, data, prompt_text=prompt_text
@@ -7939,7 +8024,9 @@ class WorkspaceRunService:
             yield WorkspaceRunService._build_run_event_stream_envelope(trace_event)
             return
 
-        WorkspaceRunService._remember_safe_tool_result(state, extracted_text)
+        WorkspaceRunService._remember_safe_tool_result(
+            state, WorkspaceRunService._extract_safe_workspace_assistant_candidate(extracted_text)
+        )
 
         # Smoke-policy/memory markers are tool/intermediate outputs; keep them only
         # as fallback candidates so they cannot beat a later Agent/ChatOutput final
@@ -8875,15 +8962,202 @@ class WorkspaceRunService:
         This deliberately promotes only marker/final-answer text that has already been
         shaped for users, while rejecting raw/debug/internal tool payloads and secrets.
         """
-        candidates: list[str] = []
-        WorkspaceRunService._collect_safe_workspace_visible_candidates(value, candidates)
-        for candidate in candidates:
-            text = WorkspaceRunService._redact_renderable_text_field("text", candidate).strip()
-            if not text or not WorkspaceRunService._safe_workspace_visible_text_can_be_visible(text):
-                continue
-            if WorkspaceRunService._text_contains_safe_workspace_marker(text):
-                return text
-        return None
+        candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(value)
+        if candidate is None:
+            return None
+        if candidate.outcome == "policy_denied" and not WorkspaceRunService._text_contains_safe_workspace_marker(
+            candidate.text
+        ):
+            return None
+        return WorkspaceRunService._format_workspace_assistant_candidate(candidate)
+
+    @staticmethod
+    def _extract_safe_workspace_assistant_candidate(value: Any) -> WorkspaceAssistantCandidate | None:
+        """Extract a canonical, plain assistant candidate from explicit tool-return output only."""
+
+        def company_signal(payload: dict[str, Any]) -> bool | None:
+            for key in (
+                "company_data_used",
+                "companyDataUsed",
+                "evidence_scheduled",
+                "evidenceScheduled",
+                "emit_evidence",
+                "emitEvidence",
+            ):
+                if key not in payload:
+                    continue
+                raw = payload.get(key)
+                if isinstance(raw, bool):
+                    return raw
+                if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+                    return bool(raw)
+                if isinstance(raw, str):
+                    normalized = raw.strip().lower()
+                    if normalized in {"true", "1", "yes", "y"}:
+                        return True
+                    if normalized in {"false", "0", "no", "n"}:
+                        return False
+            return None
+
+        def denial_signal(payload: dict[str, Any]) -> bool:
+            for key in ("policy_denied", "policyDenied", "denied", "is_denied", "isDenied"):
+                raw = payload.get(key)
+                if isinstance(raw, bool) and raw:
+                    return True
+                if isinstance(raw, str) and raw.strip().lower() in {"true", "1", "yes", "policy_denied"}:
+                    return True
+            marker = " ".join(
+                str(payload.get(key) or "") for key in ("source", "type", "category", "name", "outcome", "status")
+            ).lower()
+            return any(token in marker for token in ("policy_denial", "policy_denied", "guardrail_denied"))
+
+        def safe_text(text: str, *, outcome: Literal["success", "policy_denied"] = "success") -> str | None:
+            stripped = WorkspaceRunService._redact_renderable_text_field("text", text).strip()[:10000]
+            if not stripped or not WorkspaceRunService._safe_workspace_visible_text_can_be_visible(stripped):
+                return None
+            if stripped.startswith(("{", "[")):
+                try:
+                    parsed = json.loads(stripped)
+                except json.JSONDecodeError:
+                    parsed = None
+                if isinstance(parsed, (dict, list)):
+                    return None
+            if not WorkspaceRunService._text_contains_safe_workspace_marker(stripped) and outcome != "policy_denied":
+                return None
+            return stripped
+
+        def merge_company(
+            parent: Any,
+            child: WorkspaceAssistantCandidate,
+            parent_outcome: Literal["success", "policy_denied"] = "success",
+        ) -> WorkspaceAssistantCandidate:
+            company_data_used = child.company_data_used if child.company_data_used is not None else parent
+            text = child.text
+            if (
+                any(marker in text for marker in ("MEM_STORED:", "MEM_RECALLED:", "MEM_CLEARED:"))
+                and company_data_used is None
+            ):
+                company_data_used = False
+            if (child.outcome == "policy_denied" or parent_outcome == "policy_denied") and company_data_used is None:
+                company_data_used = False
+            return WorkspaceAssistantCandidate(
+                text=text,
+                company_data_used=company_data_used,
+                outcome="policy_denied" if parent_outcome == "policy_denied" else child.outcome,
+                source=child.source,
+            )
+
+        def extract(
+            item: Any,
+            inherited_company: Any = None,
+            inherited_outcome: Literal["success", "policy_denied"] = "success",
+        ) -> WorkspaceAssistantCandidate | None:
+            if isinstance(item, str):
+                stripped = item.strip()
+                if not stripped:
+                    return None
+                if stripped.startswith(("{", "[")):
+                    try:
+                        parsed = json.loads(stripped)
+                    except json.JSONDecodeError:
+                        parsed = None
+                    if isinstance(parsed, (dict, list)):
+                        return extract(parsed, inherited_company, inherited_outcome)
+                text = safe_text(stripped, outcome=inherited_outcome)
+                if text is None:
+                    return None
+                company = inherited_company
+                if (
+                    any(marker in text for marker in ("MEM_STORED:", "MEM_RECALLED:", "MEM_CLEARED:"))
+                    and company is None
+                ):
+                    company = False
+                if "SMOKE_POLICY_DENIED" in text and company is None:
+                    company = False
+                return WorkspaceAssistantCandidate(
+                    text=text,
+                    company_data_used=company,
+                    outcome="policy_denied" if "SMOKE_POLICY_DENIED" in text else inherited_outcome,
+                )
+            if isinstance(item, list):
+                for child in item:
+                    candidate = extract(child, inherited_company, inherited_outcome)
+                    if candidate is not None:
+                        return candidate
+                return None
+            if not isinstance(item, dict):
+                text_attr = getattr(item, "text", None)
+                if isinstance(text_attr, str):
+                    return extract(text_attr, inherited_company, inherited_outcome)
+                data_attr = getattr(item, "data", None)
+                return extract(data_attr, inherited_company, inherited_outcome) if data_attr is not None else None
+
+            if WorkspaceRunService._payload_marked_raw_debug_internal(item):
+                return None
+            local_company = company_signal(item)
+            company = local_company if local_company is not None else inherited_company
+            is_denial = denial_signal(item)
+            outcome: Literal["success", "policy_denied"] = (
+                "policy_denied"
+                if is_denial or (item.get("ok") is False and inherited_outcome == "policy_denied")
+                else inherited_outcome
+            )
+            for key in (
+                "final_answer",
+                "finalAnswer",
+                "assistant_text",
+                "assistantText",
+                "message",
+                "text",
+                "content",
+                "result",
+                "output",
+                "value",
+                "data",
+            ):
+                if key not in item:
+                    continue
+                child = item.get(key)
+                if isinstance(child, str):
+                    text = safe_text(child, outcome=outcome)
+                    if text is not None:
+                        return WorkspaceAssistantCandidate(
+                            text=text,
+                            company_data_used=company,
+                            outcome="policy_denied" if "SMOKE_POLICY_DENIED" in text else outcome,
+                        )
+                candidate = extract(child, company, outcome)
+                if candidate is not None:
+                    return merge_company(company, candidate, outcome)
+            error = item.get("error")
+            if isinstance(error, dict):
+                for key in ("message", "detail"):
+                    error_value = error.get(key)
+                    if isinstance(error_value, str):
+                        text = safe_text(error_value, outcome=outcome)
+                        if text is not None:
+                            return WorkspaceAssistantCandidate(
+                                text=text,
+                                company_data_used=company if company is not None else False,
+                                outcome="policy_denied" if "SMOKE_POLICY_DENIED" in text else outcome,
+                            )
+                    candidate = extract(error_value, company, outcome)
+                    if candidate is not None:
+                        return WorkspaceAssistantCandidate(
+                            text=candidate.text,
+                            company_data_used=candidate.company_data_used
+                            if candidate.company_data_used is not None
+                            else company,
+                            outcome="policy_denied" if outcome == "policy_denied" else candidate.outcome,
+                            source=candidate.source,
+                        )
+            for key in ("content_blocks", "contentBlocks", "contents", "outputs", "results", "build_data"):
+                candidate = extract(item.get(key), company, outcome)
+                if candidate is not None:
+                    return merge_company(company, candidate, outcome)
+            return None
+
+        return extract(value)
 
     @staticmethod
     def _collect_safe_workspace_visible_candidates(value: Any, candidates: list[str]) -> None:

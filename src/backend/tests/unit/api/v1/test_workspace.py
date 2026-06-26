@@ -6803,9 +6803,13 @@ async def test_stream_workspace_run_message_recorder_failure_does_not_fail_strea
         "workspace.build.started",
         "trace.event.created",
         "message.delta",
+        "message.created",
+        "message.completed",
         "run.status.updated",
     ]
     assert events[4]["payload"] == {"delta": "ok", "message_id": ""}
+    assert events[5]["payload"]["text"] == "ok"
+    assert events[5]["payload"]["id"] == events[6]["payload"]["id"]
     assert events[-1]["payload"]["payload"]["status"] == "COMPLETED"
 
 
@@ -7602,9 +7606,13 @@ async def test_workspace_build_queue_partial_synthetic_result_allows_later_compl
 
     assert [envelope["event"] for envelope in envelopes if envelope["event"].startswith("message.")] == [
         "message.created",
-        "message.created",
         "message.completed",
     ]
+    assert any(
+        envelope["event"] == "trace.event.created"
+        and envelope["payload"].get("summary") == "Build add_message partial agent step captured as trace"
+        for envelope in envelopes
+    )
     assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
     persisted = await async_session.get(MessageTable, message_id)
     assert persisted is not None
@@ -9017,6 +9025,36 @@ async def test_workspace_build_queue_token_only_turn_persists_canonical_assistan
     assert persisted.session_metadata["source"] == "token_stream"
 
 
+async def test_workspace_build_queue_partial_synthetic_only_does_not_complete_run(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {
+                "event": "add_message",
+                "data": {
+                    "id": str(uuid4()),
+                    "data": {"result": "Partial answer"},
+                    "properties": {"state": "partial"},
+                },
+            },
+            {"event": "end", "data": {}},
+        ],
+    )
+
+    assert not [envelope for envelope in envelopes if envelope["event"].startswith("message.")]
+    assert any(
+        envelope["event"] == "trace.event.created"
+        and envelope["payload"].get("summary") == "Build add_message partial agent step captured as trace"
+        for envelope in envelopes
+    )
+    assert any(envelope["event"] == "workspace.error" for envelope in envelopes)
+    assert envelopes[-1]["payload"]["payload"]["status"] == "FAILED"
+
+
 async def test_workspace_build_queue_end_vertex_marker_without_turn_context_uses_legacy_visible_path(
     async_session: AsyncSession,
     workspace_run: WorkspaceRun,
@@ -9234,3 +9272,175 @@ async def test_token_stream_persistence_preserves_whitespace_delta_boundaries(
     created = [envelope for envelope in envelopes if envelope["event"] == "message.created"]
     assert len(created) == 1
     assert created[0]["payload"]["text"] == "Hello\n world"
+
+
+def test_workspace_tool_result_json_allow_formats_canonical_plain_text() -> None:
+    candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(
+        '{"ok":true,"message":"SMOKE_POLICY_ALLOWED: access granted","evidence_scheduled":false}'
+    )
+
+    assert candidate is not None
+    assert candidate.text == "SMOKE_POLICY_ALLOWED: access granted"
+    assert WorkspaceRunService._format_workspace_assistant_candidate(candidate) == (
+        "SMOKE_POLICY_ALLOWED: access granted\nCompany data used: no."
+    )
+    assert "{" not in candidate.text
+
+
+def test_workspace_tool_result_json_evidence_formats_company_data_yes() -> None:
+    candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(
+        '{"ok":true,"message":"SMOKE_POLICY_ALLOWED: access granted","evidence_scheduled":true}'
+    )
+
+    assert candidate is not None
+    assert candidate.text == "SMOKE_POLICY_ALLOWED: access granted"
+    assert WorkspaceRunService._format_workspace_assistant_candidate(candidate) == (
+        "SMOKE_POLICY_ALLOWED: access granted\nCompany data used: yes."
+    )
+
+
+def test_workspace_tool_result_structured_deny_uses_error_message() -> None:
+    candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(
+        {"ok": False, "error": {"message": "SMOKE_POLICY_DENIED: blocked"}}
+    )
+
+    assert candidate is not None
+    assert candidate.outcome == "policy_denied"
+    assert candidate.company_data_used is False
+    assert WorkspaceRunService._format_workspace_assistant_candidate(candidate) == (
+        "SMOKE_POLICY_DENIED: blocked\nCompany data used: no."
+    )
+
+
+def test_workspace_safe_tool_result_state_deduplicates_canonical_candidates() -> None:
+    state = WorkspaceBuildStreamState()
+    payload = '{"ok":true,"message":"SMOKE_POLICY_ALLOWED: access granted","evidence_scheduled":false}'
+    candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(payload)
+
+    WorkspaceRunService._remember_safe_tool_result(state, candidate)
+    WorkspaceRunService._remember_safe_tool_result(state, candidate)
+
+    assert len(state.safe_tool_result_candidates) == 1
+    assert state.safe_tool_result_texts == ["SMOKE_POLICY_ALLOWED: access granted"]
+    assert state.policy_result_texts == ["SMOKE_POLICY_ALLOWED: access granted"]
+    assert payload not in state.safe_tool_result_texts
+
+
+def test_workspace_explicit_denial_flag_without_ok_false_is_policy_denied() -> None:
+    candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(
+        {"denied": True, "message": "Access blocked"}
+    )
+
+    assert candidate is not None
+    assert candidate.outcome == "policy_denied"
+    assert (
+        WorkspaceRunService._format_workspace_assistant_candidate(candidate) == "Access blocked\nCompany data used: no."
+    )
+
+
+def test_workspace_tool_result_value_field_formats_canonical_plain_text() -> None:
+    candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(
+        {"value": "SMOKE_POLICY_ALLOWED: value granted"}
+    )
+
+    assert candidate is not None
+    assert WorkspaceRunService._format_workspace_assistant_candidate(candidate) == (
+        "SMOKE_POLICY_ALLOWED: value granted\nCompany data used: no."
+    )
+
+
+def test_workspace_markerless_denial_is_not_generic_visible_output() -> None:
+    payload = {"denied": True, "message": "Access blocked"}
+
+    assert WorkspaceRunService._extract_safe_workspace_assistant_candidate(payload) is not None
+    assert WorkspaceRunService._extract_safe_workspace_visible_output(payload) is None
+
+
+def test_workspace_safe_visible_output_formats_supported_candidate_fields() -> None:
+    text = WorkspaceRunService._extract_safe_workspace_visible_output(
+        {"final_answer": "SMOKE_POLICY_ALLOWED: final granted", "evidence_scheduled": False}
+    )
+
+    assert text == "SMOKE_POLICY_ALLOWED: final granted\nCompany data used: no."
+
+
+def test_workspace_markerless_structured_denial_candidate_is_remembered() -> None:
+    state = WorkspaceBuildStreamState()
+    candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(
+        {"ok": False, "denied": True, "error": {"message": "Access blocked"}}
+    )
+
+    assert candidate is not None
+    assert candidate.outcome == "policy_denied"
+    WorkspaceRunService._remember_safe_tool_result(state, candidate)
+
+    assert state.safe_tool_result_candidates == [candidate]
+    assert WorkspaceRunService._format_workspace_assistant_candidate(candidate) == (
+        "Access blocked\nCompany data used: no."
+    )
+
+
+def test_workspace_structured_denial_prefers_marked_message_over_generic_error() -> None:
+    candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(
+        {
+            "ok": False,
+            "denied": True,
+            "message": "SMOKE_POLICY_DENIED: blocked by policy",
+            "error": {"message": "connection failed"},
+        }
+    )
+
+    assert candidate is not None
+    assert candidate.outcome == "policy_denied"
+    assert candidate.text == "SMOKE_POLICY_DENIED: blocked by policy"
+
+
+def test_workspace_plain_policy_allow_marker_defaults_company_data_no() -> None:
+    candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(
+        "SMOKE_POLICY_ALLOWED: policy-only validation"
+    )
+
+    assert candidate is not None
+    assert candidate.company_data_used is None
+    assert WorkspaceRunService._format_workspace_assistant_candidate(candidate) == (
+        "SMOKE_POLICY_ALLOWED: policy-only validation\nCompany data used: no."
+    )
+
+
+def test_workspace_tool_result_content_field_formats_canonical_plain_text() -> None:
+    candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(
+        {"role": "tool", "content": "SMOKE_POLICY_ALLOWED: content granted", "evidence_scheduled": False}
+    )
+
+    assert candidate is not None
+    assert WorkspaceRunService._format_workspace_assistant_candidate(candidate) == (
+        "SMOKE_POLICY_ALLOWED: content granted\nCompany data used: no."
+    )
+
+
+def test_workspace_tool_result_generic_ok_false_error_is_not_policy_denial_candidate() -> None:
+    candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(
+        {"ok": False, "error": {"message": "connection failed"}}
+    )
+
+    assert candidate is None
+
+
+def test_workspace_candidate_preserves_company_suffix_without_period() -> None:
+    candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(
+        "SMOKE_POLICY_ALLOWED: already suffixed\nCompany data used: yes"
+    )
+
+    assert candidate is not None
+    assert (
+        WorkspaceRunService._format_workspace_assistant_candidate(candidate)
+        == "SMOKE_POLICY_ALLOWED: already suffixed\nCompany data used: yes"
+    )
+
+
+def test_workspace_raw_json_control_payload_is_not_visible_candidate() -> None:
+    candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(
+        '{"payload":{"tool":"workspace_smoke_policy_probe"},"status":"ok"}'
+    )
+
+    assert candidate is None
