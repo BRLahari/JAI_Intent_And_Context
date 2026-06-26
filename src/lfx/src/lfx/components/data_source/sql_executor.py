@@ -82,7 +82,10 @@ class SQLComponent(ComponentWithCache):
     """A sql component."""
 
     display_name = "SQL Database"
-    description = "Executes SQL queries on SQLAlchemy-compatible databases."
+    description = (
+        "Executes SQL queries on SQLAlchemy-compatible databases. "
+        "When an agent needs database facts, it must call the exact tool `run_sql_query` with a concrete SELECT query."
+    )
     documentation: str = "https://docs.langflow.org/sql-database"
     icon = "database"
     name = "SQLComponent"
@@ -123,7 +126,15 @@ class SQLComponent(ComponentWithCache):
     ]
 
     outputs = [
-        Output(display_name="Result Table", name="run_sql_query", method="run_sql_query"),
+        Output(
+            display_name="run_sql_query",
+            name="run_sql_query",
+            method="run_sql_query",
+            info=(
+                "Call `run_sql_query` to execute a concrete SELECT query and return database rows. "
+                "Use this after policy approval when the user asks for SQL/customer table evidence."
+            ),
+        ),
     ]
 
     def build_component(

@@ -6279,6 +6279,7 @@ class WorkspaceRunService:
                         job_id=job_id if "job_id" in locals() else None,
                         reason="no_visible_assistant_response",
                         error="Workspace build ended without a visible assistant response",
+                        since_message_id_or_timestamp=message,
                     ):
                         yield _workspace_sse_payload(envelope)
 
@@ -6617,7 +6618,7 @@ class WorkspaceRunService:
                     WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope, prompt_text)
                     yield envelope
                 clean_completed_without_terminal = reason == "build_task_completed_without_terminal_event"
-                if state.last_fallback_candidate_outcome == "policy_denied" or not clean_completed_without_terminal:
+                if state.last_fallback_candidate_outcome == "policy_denied":
                     failed_event = await WorkspaceRunService._mark_run_failed(
                         session,
                         run,
@@ -6625,9 +6626,17 @@ class WorkspaceRunService:
                         error_payload={"reason": reason, "error": error},
                     )
                     yield WorkspaceRunService._build_run_event_stream_envelope(failed_event)
-                else:
+                elif clean_completed_without_terminal:
                     completed_event = await WorkspaceRunService._mark_run_completed(session, run)
                     yield WorkspaceRunService._build_run_event_stream_envelope(completed_event)
+                else:
+                    failed_event = await WorkspaceRunService._mark_run_failed(
+                        session,
+                        run,
+                        summary="Workspace run message build failed",
+                        error_payload={"reason": reason, "error": error},
+                    )
+                    yield WorkspaceRunService._build_run_event_stream_envelope(failed_event)
                 return
             async for failed_envelope in WorkspaceRunService._fail_workspace_build_without_visible_output(
                 session,
@@ -6638,8 +6647,25 @@ class WorkspaceRunService:
                 error=error,
                 raw_build_event_counts=dict(raw_build_event_counts),
                 event_task=event_task,
+                since_message_id_or_timestamp=since_message_id_or_timestamp,
             ):
                 yield failed_envelope
+
+        async def complete_or_fail_after_completed_assistant():
+            job_failure = await WorkspaceRunService._workspace_job_failure_reason(
+                session=session,
+                workspace_build_started_job_id=job_id,
+                graph_run_id=state.graph_run_id,
+                visible_assistant_output_seen=state.visible_assistant_output_seen,
+            )
+            if job_failure is not None:
+                async for envelope in fail_for_build_task_state(*job_failure):
+                    yield envelope
+                return
+            completed_event = await WorkspaceRunService._mark_run_completed(session, run)
+            envelope = WorkspaceRunService._build_run_event_stream_envelope(completed_event)
+            WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope, prompt_text)
+            yield envelope
 
         try:
             while True:
@@ -6706,6 +6732,19 @@ class WorkspaceRunService:
                         async for envelope in fail_for_build_task_state(
                             terminal_reason or "build_terminal_without_visible_assistant_response",
                             "Workspace build ended without a visible assistant response",
+                        ):
+                            yield envelope
+                    elif terminal_reason == "event_task_done" and state.assistant_message_completed_count > 0:
+                        async for envelope in complete_or_fail_after_completed_assistant():
+                            yield envelope
+                    elif terminal_reason == "event_task_cancelled" or (
+                        terminal_reason == "event_task_done" and state.assistant_message_completed_count <= 0
+                    ) or (
+                        isinstance(terminal_reason, str) and terminal_reason.lower().endswith("_failed")
+                    ):
+                        async for envelope in fail_for_build_task_state(
+                            terminal_reason or "build_terminal_without_completed_message",
+                            "Workspace build ended before completing the visible assistant response",
                         ):
                             yield envelope
                     break
@@ -6914,6 +6953,7 @@ class WorkspaceRunService:
                         error="Workspace build was cancelled before producing a visible assistant response",
                         raw_build_event_counts=dict(raw_build_event_counts),
                         event_task=event_task,
+                        since_message_id_or_timestamp=since_message_id_or_timestamp,
                     ):
                         yield envelope
                     break
@@ -6981,6 +7021,7 @@ class WorkspaceRunService:
                                 error="Workspace build ended without a visible assistant response",
                                 raw_build_event_counts=dict(raw_build_event_counts),
                                 event_task=event_task,
+                                since_message_id_or_timestamp=since_message_id_or_timestamp,
                             ):
                                 yield envelope
                     break
@@ -6990,11 +7031,15 @@ class WorkspaceRunService:
                     and type(main_queue) is asyncio.Queue
                     and main_queue.empty()
                 ):
-                    async for envelope in fail_for_build_task_state(
-                        "build_task_completed_without_terminal_event",
-                        "Workspace build task completed without a terminal event",
-                    ):
-                        yield envelope
+                    if state.assistant_message_completed_count > 0:
+                        async for envelope in complete_or_fail_after_completed_assistant():
+                            yield envelope
+                    else:
+                        async for envelope in fail_for_build_task_state(
+                            "build_task_completed_without_terminal_event",
+                            "Workspace build task completed without a terminal event",
+                        ):
+                            yield envelope
                     break
         finally:
             if heartbeat_task is not None:
@@ -7877,7 +7922,29 @@ class WorkspaceRunService:
         error: str,
         raw_build_event_counts: dict[str, int] | None = None,
         event_task: asyncio.Task | None = None,
+        since_message_id_or_timestamp: UUID | datetime | MessageTable | str | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
+        allow_visible_output_reconciliation = reason in {
+            "no_visible_assistant_response",
+            "build_completed_without_visible_assistant_response",
+        }
+        if allow_visible_output_reconciliation:
+            since_timestamp, _ = await WorkspaceRunService._workspace_memory_fallback_turn_context(
+                session, since_message_id_or_timestamp
+            )
+            current_turn_assistant = (
+                await WorkspaceRunService._latest_visible_assistant_output_since(session, run, since_timestamp)
+                if since_timestamp is not None
+                else None
+            )
+            if current_turn_assistant is not None:
+                state.visible_assistant_output_seen = True
+                status_event = await WorkspaceRunService._mark_run_completed(session, run)
+                envelope = WorkspaceRunService._build_run_event_stream_envelope(status_event)
+                WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope)
+                yield envelope
+                return
+
         selected_backing_job_id = state.graph_run_id or state.workspace_build_started_job_id or job_id
         selected_backing_job_status = None
         if selected_backing_job_id:
