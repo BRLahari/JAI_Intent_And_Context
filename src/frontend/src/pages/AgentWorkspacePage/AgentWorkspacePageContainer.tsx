@@ -369,6 +369,14 @@ export function AgentWorkspacePageContainer() {
     selectedSessionId: selectedConversationSessionId,
     enabled: Boolean(sourceFlowId),
   });
+
+  const getConversationQueryKey = useCallback(
+    (sessionId?: string) =>
+      sessionId
+        ? ["useConversationMessages", sourceFlowId, sessionId]
+        : ["useConversationMessages", sourceFlowId],
+    [sourceFlowId],
+  );
   const selectedSessionTokenUsage = useMemo(
     () =>
       summarizeConversationTokenUsage(
@@ -440,10 +448,6 @@ export function AgentWorkspacePageContainer() {
       );
       let streamStatus = metadataReduction.status;
       let streamError = metadataReduction.error;
-      const getConversationQueryKey = (sessionId?: string) =>
-        sessionId
-          ? ["useConversationMessages", sourceFlowId, sessionId]
-          : ["useConversationMessages", sourceFlowId];
       const identity = conversationMessagesQuery.identity;
 
       if (
@@ -627,7 +631,7 @@ export function AgentWorkspacePageContainer() {
       selectedRunIdRef,
       selectedSessionIdRef,
       selectedSessionRef,
-      sourceFlowId,
+      getConversationQueryKey,
       syncWorkspaceSessions,
     ],
   );
@@ -841,7 +845,12 @@ export function AgentWorkspacePageContainer() {
             queryKey: ["useGetWorkspaceRunMessages", eventRunId],
           });
           queryClient.invalidateQueries({
-            queryKey: ["useConversationMessages", sourceFlowId],
+            queryKey: getConversationQueryKey(
+              reduction.session?.id ?? selectedSessionIdRef.current,
+            ),
+          });
+          queryClient.invalidateQueries({
+            queryKey: getConversationQueryKey(),
           });
           if (eventRunId === currentSelectedRunId) {
             void refetchWorkspaceRunMessages();
@@ -917,6 +926,7 @@ export function AgentWorkspacePageContainer() {
       queryClient,
       hasActiveSharedSessionSearchOrFilter,
       invalidateUsageWindowQuery,
+      getConversationQueryKey,
       reconcileWorkspaceSessionFromStream,
       refetchWorkspaceRunDetail,
       refetchWorkspaceRunTopBar,
@@ -1358,7 +1368,10 @@ export function AgentWorkspacePageContainer() {
         queryKey: ["useGetWorkspaceRunMessages", runId],
       });
       queryClient.invalidateQueries({
-        queryKey: ["useConversationMessages", sourceFlowId],
+        queryKey: getConversationQueryKey(selectedConversationSessionId),
+      });
+      queryClient.invalidateQueries({
+        queryKey: getConversationQueryKey(),
       });
       queryClient.invalidateQueries({
         queryKey: ["useGetWorkspaceRunDetail", runId],
@@ -1385,6 +1398,7 @@ export function AgentWorkspacePageContainer() {
     },
     [
       consoleRawEventsEnabled,
+      getConversationQueryKey,
       queryClient,
       refetchConsoleWorkspaceRunEvents,
       refetchWorkspaceRunDetail,
@@ -1441,7 +1455,7 @@ export function AgentWorkspacePageContainer() {
       runId: string;
     }) => {
       queryClient.invalidateQueries({
-        queryKey: ["useConversationMessages", sourceFlowId, canonicalSessionId],
+        queryKey: getConversationQueryKey(canonicalSessionId),
       });
       queryClient.invalidateQueries({
         queryKey: ["useGetWorkspaceRunDetail", runId],
@@ -1463,12 +1477,12 @@ export function AgentWorkspacePageContainer() {
       ]);
     },
     [
+      getConversationQueryKey,
       queryClient,
       refetchWorkspaceRunDetail,
       refetchWorkspaceRunTopBar,
       refreshSharedWorkspaceSessions,
       selectedRunIdRef,
-      sourceFlowId,
       usageWindowQuery,
       usageWindowQueryKey,
     ],
@@ -1639,7 +1653,7 @@ export function AgentWorkspacePageContainer() {
     onPromptStreamComplete: refreshCompletedPromptStreamData,
     onOptimisticUserMessage: ({ message, sessionId }) => {
       queryClient.setQueriesData<ConversationMessage[]>(
-        { queryKey: ["useConversationMessages", sourceFlowId, sessionId] },
+        { queryKey: getConversationQueryKey(sessionId) },
         (currentMessages) =>
           upsertConversationMessage(currentMessages, message),
       );

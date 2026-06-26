@@ -9640,3 +9640,131 @@ def test_workspace_raw_json_control_payload_is_not_visible_candidate() -> None:
     )
 
     assert candidate is None
+
+
+def test_extract_graph_run_id_from_hidden_partial_message() -> None:
+    workspace_run_id = uuid4()
+    graph_run_id = uuid4()
+    payload = {
+        "event": "add_message",
+        "data": {
+            "content_blocks": [{"title": "Agent Steps"}],
+            "sessionMetadata": {"graphRunId": str(graph_run_id)},
+        },
+    }
+
+    assert WorkspaceRunService._extract_graph_run_id_from_build_payload(payload, workspace_run_id) == str(graph_run_id)
+
+
+def test_extract_graph_run_id_ignores_workspace_run_id() -> None:
+    workspace_run_id = uuid4()
+
+    assert (
+        WorkspaceRunService._extract_graph_run_id_from_build_payload({"runId": str(workspace_run_id)}, workspace_run_id)
+        is None
+    )
+    assert (
+        WorkspaceRunService._extract_graph_run_id_from_build_payload({"runId": "not-a-uuid"}, workspace_run_id) is None
+    )
+
+
+async def test_backing_build_terminal_prefers_graph_run_id(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    workspace_started_job_id = uuid4()
+    graph_run_id = uuid4()
+    await _persist(
+        async_session,
+        Job(job_id=workspace_started_job_id, flow_id=workspace_run.flow_id, status=JobStatus.IN_PROGRESS),
+        Job(job_id=graph_run_id, flow_id=workspace_run.flow_id, status=JobStatus.FAILED),
+    )
+
+    terminal, reason = await WorkspaceRunService._workspace_backing_build_terminal(
+        async_session,
+        str(workspace_started_job_id),
+        str(graph_run_id),
+        asyncio.create_task(asyncio.sleep(3600)),
+        WorkspaceBuildStreamState(),
+    )
+
+    assert terminal is True
+    assert reason == f"graph_run_id_job_{JobStatus.FAILED.value}"
+
+
+async def test_queue_none_non_terminal_with_graph_job_running_does_not_fail(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    graph_run_id = uuid4()
+    await _persist(async_session, Job(job_id=graph_run_id, flow_id=workspace_run.flow_id, status=JobStatus.IN_PROGRESS))
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+    fake_queue_service.queue = asyncio.Queue()
+    fake_queue_service.queue.put_nowait((None, None, 0.0))
+    fake_queue_service.event_task = asyncio.create_task(asyncio.sleep(3600))
+    state = WorkspaceBuildStreamState(graph_run_id=str(graph_run_id))
+
+    async def collect_one() -> list[dict[str, object]]:
+        return [
+            envelope
+            async for envelope in WorkspaceRunService._workspace_envelopes_from_build_queue(
+                session=async_session,
+                run=workspace_run,
+                queue_service=fake_queue_service,
+                job_id=str(uuid4()),
+                state=state,
+            )
+        ]
+
+    task = asyncio.create_task(collect_one())
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(task, timeout=0.05)
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+    assert fake_queue_service.cancelled_job_ids == []
+    assert workspace_run.status != WorkspaceRunStatus.FAILED
+
+
+async def test_terminal_fallback_uses_graph_job_status(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+    current_user: User,
+) -> None:
+    graph_run_id = uuid4()
+    await _persist(
+        async_session, current_user, Job(job_id=graph_run_id, flow_id=workspace_run.flow_id, status=JobStatus.COMPLETED)
+    )
+    user_message = MessageTable(
+        text="fallback graph job",
+        sender="User",
+        sender_name="User",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+        session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
+    )
+    await _persist(async_session, user_message)
+
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {
+                "event": "add_message",
+                "data": {
+                    "sessionMetadata": {"graphRunId": str(graph_run_id)},
+                    "result": "SMOKE_POLICY_ALLOWED: graph terminal fallback",
+                },
+            }
+        ],
+        job_id=str(uuid4()),
+        current_user=current_user,
+        since_message_id_or_timestamp=user_message,
+    )
+
+    created = [envelope for envelope in envelopes if envelope["event"] == "message.created"]
+    assert len(created) == 1
+    assert "SMOKE_POLICY_ALLOWED" in created[0]["payload"]["text"]
+    assert any(envelope["event"] == "message.completed" for envelope in envelopes)
