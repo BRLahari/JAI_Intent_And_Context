@@ -527,6 +527,7 @@ class WorkspaceBuildStreamState:
     build_end_seen: bool = False
     cancelled_seen: bool = False
     event_counts: dict[str, int] = field(default_factory=dict)
+    last_fallback_candidate_outcome: Literal["success", "policy_denied"] | None = None
 
 
 def _run_not_found() -> HTTPException:
@@ -6472,6 +6473,35 @@ class WorkspaceRunService:
                     should_cancel_running = False
             if should_cancel_running:
                 await cancel_running_build_task()
+            fallback_envelopes = await WorkspaceRunService._try_synthesize_safe_fallback_before_terminal(
+                session,
+                run,
+                state=state,
+                prompt_text=prompt_text,
+                current_user=current_user,
+                user_message=since_message_id_or_timestamp
+                if isinstance(since_message_id_or_timestamp, MessageTable)
+                else None,
+                since_message_id_or_timestamp=since_message_id_or_timestamp,
+                emitted_message_ids=emitted_message_ids,
+                allowed_outcomes={"success", "policy_denied"},
+            )
+            if fallback_envelopes:
+                for envelope in fallback_envelopes:
+                    WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope, prompt_text)
+                    yield envelope
+                if state.last_fallback_candidate_outcome == "policy_denied":
+                    failed_event = await WorkspaceRunService._mark_run_failed(
+                        session,
+                        run,
+                        summary="Workspace run message build failed",
+                        error_payload={"reason": reason, "error": error},
+                    )
+                    yield WorkspaceRunService._build_run_event_stream_envelope(failed_event)
+                else:
+                    completed_event = await WorkspaceRunService._mark_run_completed(session, run)
+                    yield WorkspaceRunService._build_run_event_stream_envelope(completed_event)
+                return
             async for failed_envelope in WorkspaceRunService._fail_workspace_build_without_visible_output(
                 session,
                 run,
@@ -6523,6 +6553,37 @@ class WorkspaceRunService:
                     break
                 if value is None:
                     if not state.build_end_seen and not state.visible_assistant_output_seen:
+                        fallback_envelopes = await WorkspaceRunService._try_synthesize_safe_fallback_before_terminal(
+                            session,
+                            run,
+                            state=state,
+                            prompt_text=prompt_text,
+                            current_user=current_user,
+                            user_message=since_message_id_or_timestamp
+                            if isinstance(since_message_id_or_timestamp, MessageTable)
+                            else None,
+                            since_message_id_or_timestamp=since_message_id_or_timestamp,
+                            emitted_message_ids=emitted_message_ids,
+                            allowed_outcomes={"success", "policy_denied"},
+                        )
+                        if fallback_envelopes:
+                            for envelope in fallback_envelopes:
+                                WorkspaceRunService._update_build_stream_state_for_envelope(
+                                    state, envelope, prompt_text
+                                )
+                                yield envelope
+                            if state.last_fallback_candidate_outcome == "policy_denied":
+                                failed_event = await WorkspaceRunService._mark_run_failed(
+                                    session,
+                                    run,
+                                    summary="Workspace run message build failed",
+                                    error_payload={"reason": "build_cancelled"},
+                                )
+                                yield WorkspaceRunService._build_run_event_stream_envelope(failed_event)
+                            else:
+                                completed_event = await WorkspaceRunService._mark_run_completed(session, run)
+                                yield WorkspaceRunService._build_run_event_stream_envelope(completed_event)
+                            break
                         state.cancelled_seen = True
                         async for envelope in WorkspaceRunService._fail_workspace_build_without_visible_output(
                             session,
@@ -6685,33 +6746,26 @@ class WorkspaceRunService:
                             summary=str(data["reason"]),
                         )
                         trace_envelope = WorkspaceRunService._build_run_event_stream_envelope(trace_event)
+                    if policy_denial_candidate is not None:
+                        WorkspaceRunService._remember_safe_tool_result(state, policy_denial_candidate)
                     denial_envelopes: list[dict[str, Any]] = []
-                    if (
-                        policy_denial_candidate is not None
-                        and current_user is not None
-                        and isinstance(since_message_id_or_timestamp, MessageTable)
-                        and (
-                            policy_denial_candidate.outcome == "policy_denied"
-                            or "SMOKE_POLICY_DENIED" in policy_denial_candidate.text
-                        )
+                    if policy_denial_candidate is not None and (
+                        policy_denial_candidate.outcome == "policy_denied"
+                        or "SMOKE_POLICY_DENIED" in policy_denial_candidate.text
                     ):
-                        denial_text = WorkspaceRunService._format_workspace_assistant_candidate(policy_denial_candidate)
-                        denial_message = await WorkspaceRunService.upsert_workspace_assistant_message_for_turn(
+                        denial_envelopes = await WorkspaceRunService._try_synthesize_safe_fallback_before_terminal(
                             session,
-                            current_user,
                             run,
-                            since_message_id_or_timestamp,
-                            text=denial_text,
-                            source="policy_denial",
-                            complete=True,
+                            state=state,
+                            prompt_text=prompt_text,
+                            current_user=current_user,
+                            user_message=since_message_id_or_timestamp
+                            if isinstance(since_message_id_or_timestamp, MessageTable)
+                            else None,
+                            since_message_id_or_timestamp=since_message_id_or_timestamp,
+                            emitted_message_ids=emitted_message_ids,
+                            allowed_outcomes={"policy_denied"},
                         )
-                        emitted_message_ids.add(denial_message.id)
-                        denial_envelopes = [
-                            WorkspaceRunService._build_message_stream_envelope("message.created", run, denial_message),
-                            WorkspaceRunService._build_message_stream_envelope(
-                                "message.completed", run, denial_message
-                            ),
-                        ]
                     error_event = await WorkspaceRunService._mark_run_failed(
                         session,
                         run,
@@ -6960,6 +7014,12 @@ class WorkspaceRunService:
             state.memory_result_texts.append(text)
         if ("SMOKE_POLICY_ALLOWED" in text or "SMOKE_POLICY_DENIED" in text) and text not in state.policy_result_texts:
             state.policy_result_texts.append(text)
+
+    @staticmethod
+    def _remember_safe_tool_result_candidate(
+        state: WorkspaceBuildStreamState | None, candidate: WorkspaceAssistantCandidate | None
+    ) -> None:
+        WorkspaceRunService._remember_safe_tool_result(state, candidate)
 
     @staticmethod
     async def _latest_safe_memory_result_text(
@@ -7304,7 +7364,7 @@ class WorkspaceRunService:
         return message
 
     @staticmethod
-    async def _synthesize_safe_fallback_assistant_output(
+    async def _try_synthesize_safe_fallback_before_terminal(
         session: AsyncSession,
         run: WorkspaceRun,
         *,
@@ -7314,8 +7374,12 @@ class WorkspaceRunService:
         user_message: MessageTable | None = None,
         since_message_id_or_timestamp: UUID | datetime | MessageTable | str | None = None,
         emitted_message_ids: set[UUID] | None = None,
+        allowed_outcomes: set[Literal["success", "policy_denied"]] | None = None,
     ) -> list[dict[str, Any]]:
         emitted_message_ids = emitted_message_ids if emitted_message_ids is not None else set()
+        state.last_fallback_candidate_outcome = None
+        if state.visible_assistant_output_seen:
+            return []
 
         since_timestamp, _ = await WorkspaceRunService._workspace_memory_fallback_turn_context(
             session, since_message_id_or_timestamp
@@ -7358,17 +7422,24 @@ class WorkspaceRunService:
         # 4. Last-resort tool output fallback, using only captured safe visible text.
         if not text:
             source = "tool_output_fallback"
+            allowed = allowed_outcomes or {"success", "policy_denied"}
             for candidate in reversed(state.safe_tool_result_candidates):
-                if not WorkspaceRunService._is_prompt_echo_text(candidate.text, prompt_text):
+                if candidate.outcome in allowed and not WorkspaceRunService._is_prompt_echo_text(
+                    candidate.text, prompt_text
+                ):
                     text = WorkspaceRunService._format_workspace_assistant_candidate(candidate)
+                    state.last_fallback_candidate_outcome = candidate.outcome
                     break
             if not text:
                 for legacy_text in reversed(state.safe_tool_result_texts):
                     candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(legacy_text)
-                    if candidate is not None and not WorkspaceRunService._is_prompt_echo_text(
-                        candidate.text, prompt_text
+                    if (
+                        candidate is not None
+                        and candidate.outcome in (allowed_outcomes or {"success", "policy_denied"})
+                        and not WorkspaceRunService._is_prompt_echo_text(candidate.text, prompt_text)
                     ):
                         text = WorkspaceRunService._format_workspace_assistant_candidate(candidate)
+                        state.last_fallback_candidate_outcome = candidate.outcome
                         break
 
         if not text or WorkspaceRunService._is_prompt_echo_text(text, prompt_text):
@@ -7410,6 +7481,30 @@ class WorkspaceRunService:
             WorkspaceRunService._build_message_stream_envelope("message.created", run, message),
             WorkspaceRunService._build_message_stream_envelope("message.completed", run, message),
         ]
+
+    @staticmethod
+    async def _synthesize_safe_fallback_assistant_output(
+        session: AsyncSession,
+        run: WorkspaceRun,
+        *,
+        state: WorkspaceBuildStreamState,
+        prompt_text: str | None,
+        current_user: User | None = None,
+        user_message: MessageTable | None = None,
+        since_message_id_or_timestamp: UUID | datetime | MessageTable | str | None = None,
+        emitted_message_ids: set[UUID] | None = None,
+    ) -> list[dict[str, Any]]:
+        return await WorkspaceRunService._try_synthesize_safe_fallback_before_terminal(
+            session,
+            run,
+            state=state,
+            prompt_text=prompt_text,
+            current_user=current_user,
+            user_message=user_message,
+            since_message_id_or_timestamp=since_message_id_or_timestamp,
+            emitted_message_ids=emitted_message_ids,
+            allowed_outcomes={"success", "policy_denied"},
+        )
 
     @staticmethod
     def _workspace_text_is_smoke_marker(text: str) -> bool:
@@ -8969,6 +9064,11 @@ class WorkspaceRunService:
             candidate.text
         ):
             return None
+        if isinstance(value, dict) and (
+            str(value.get("title") or "").strip().lower() == "agent steps"
+            or str(value.get("role") or "").strip().lower() == "tool"
+        ):
+            return candidate.text
         return WorkspaceRunService._format_workspace_assistant_candidate(candidate)
 
     @staticmethod
@@ -9097,11 +9197,7 @@ class WorkspaceRunService:
             local_company = company_signal(item)
             company = local_company if local_company is not None else inherited_company
             is_denial = denial_signal(item)
-            outcome: Literal["success", "policy_denied"] = (
-                "policy_denied"
-                if is_denial or (item.get("ok") is False and inherited_outcome == "policy_denied")
-                else inherited_outcome
-            )
+            outcome: Literal["success", "policy_denied"] = "policy_denied" if is_denial else inherited_outcome
             for key in (
                 "final_answer",
                 "finalAnswer",
@@ -9121,6 +9217,8 @@ class WorkspaceRunService:
                 if isinstance(child, str):
                     text = safe_text(child, outcome=outcome)
                     if text is not None:
+                        if ("SMOKE_POLICY_DENIED" in text or "SMOKE_POLICY_ALLOWED" in text) and company is None:
+                            company = False
                         return WorkspaceAssistantCandidate(
                             text=text,
                             company_data_used=company,
