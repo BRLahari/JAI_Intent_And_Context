@@ -1,4 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
+import type { WorkspacePromptSubmitPayload } from "@/features/agent-workspace/contracts/workspaceUiTypes";
 import { useWorkspacePromptComposer } from "./useWorkspacePromptComposer";
 
 const defaults = {
@@ -9,7 +10,10 @@ const defaults = {
 
 describe("useWorkspacePromptComposer", () => {
   it("keeps AI rename state fresh in the memoized composer", () => {
-    const onSubmitPrompt = jest.fn(() => true);
+    const onSubmitPrompt = jest.fn<
+      boolean,
+      [WorkspacePromptSubmitPayload, "composer" | "topbar"]
+    >(() => true);
     const { result } = renderHook(() =>
       useWorkspacePromptComposer({ defaults, onSubmitPrompt }),
     );
@@ -29,7 +33,10 @@ describe("useWorkspacePromptComposer", () => {
   });
 
   it("forwards AI rename generation when shared composer submits with an available model", async () => {
-    const onSubmitPrompt = jest.fn(() => true);
+    const onSubmitPrompt = jest.fn<
+      boolean,
+      [WorkspacePromptSubmitPayload, "composer" | "topbar"]
+    >(() => true);
     const { result } = renderHook(() =>
       useWorkspacePromptComposer({ defaults, onSubmitPrompt }),
     );
@@ -58,7 +65,10 @@ describe("useWorkspacePromptComposer", () => {
   });
 
   it("omits AI rename generation when the selected model is unavailable", async () => {
-    const onSubmitPrompt = jest.fn(() => true);
+    const onSubmitPrompt = jest.fn<
+      boolean,
+      [WorkspacePromptSubmitPayload, "composer" | "topbar"]
+    >(() => true);
     const { result } = renderHook(() =>
       useWorkspacePromptComposer({ defaults, onSubmitPrompt }),
     );

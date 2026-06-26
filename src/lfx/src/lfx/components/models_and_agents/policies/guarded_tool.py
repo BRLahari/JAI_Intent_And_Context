@@ -41,17 +41,29 @@ _RUNTIME_CONTEXT_TAIL_PATTERN = re.compile(rf"(?is)\b({_RUNTIME_CONTEXT_LABEL_PA
 _MAX_OBSERVATION_MESSAGE_LENGTH = 500
 
 
+def _redact_unquoted_auth_secret(match: re.Match[str]) -> str:
+    key_and_delimiter = match.group(1)
+    spacing = match.group(2)
+    normalized_key = re.sub(r"[^a-z0-9]", "", key_and_delimiter.lower())
+    if "authorization" in normalized_key and not key_and_delimiter.lstrip().startswith(("'", '"')):
+        return f"{key_and_delimiter}{spacing}[REDACTED]"
+    return f"{key_and_delimiter}{spacing}'[REDACTED]'"
+
+
 def _sanitize_observation_message(message: object) -> str:
     """Redact obvious secret-bearing fragments before emitting workspace observations."""
     sanitized = str(message)
     sanitized = _QUOTED_SECRET_VALUE_PATTERN.sub(r"\1\2[REDACTED]\4", sanitized)
-    sanitized = _UNQUOTED_AUTH_SECRET_VALUE_PATTERN.sub(r"\1\2[REDACTED]", sanitized)
+    sanitized = _UNQUOTED_AUTH_SECRET_VALUE_PATTERN.sub(_redact_unquoted_auth_secret, sanitized)
     sanitized = _UNQUOTED_SECRET_VALUE_PATTERN.sub(r"\1\2[REDACTED]", sanitized)
-    sanitized = re.sub(r"(?i)(auth[ _-]*token|authorization)([ \t]*[:=])\[REDACTED\]", r"\1\2 '[REDACTED]'", sanitized)
-    sanitized = re.sub(r"(?i)(['\"]authorization['\"])([ \t]*[:=])\[REDACTED\]", r"\1\2 '[REDACTED]'", sanitized)
+    sanitized = re.sub(
+        r"(?i)(\b(?:auth[ _-]*token|authorization)\b|['\"]authorization['\"])([ \t]*[:=])(['\"]\[REDACTED\])",
+        r"\1\2 \3",
+        sanitized,
+    )
     sanitized = _RUNTIME_CONTEXT_TAIL_PATTERN.sub(r"\1\2[REDACTED]", sanitized)
     if len(sanitized) > _MAX_OBSERVATION_MESSAGE_LENGTH:
-        return f"{sanitized[:_MAX_OBSERVATION_MESSAGE_LENGTH]}…"
+        return f"{sanitized[: _MAX_OBSERVATION_MESSAGE_LENGTH - 1]}…"
     return sanitized
 
 

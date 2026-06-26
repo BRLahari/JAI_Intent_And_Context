@@ -27,6 +27,8 @@ export const usePostMicrosoftReconsent: useMutationFunctionType<
       {
         flow_id: payload.flow_id ?? params.flowId,
         return_url: payload.return_url,
+        missing_scopes: payload.requested_scopes,
+        applications: payload.requested_applications,
       },
     );
     return response.data;

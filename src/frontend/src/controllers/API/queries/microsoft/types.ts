@@ -37,6 +37,8 @@ export type MicrosoftConnectionStatus = {
 export type MicrosoftAuthorizePayload = {
   flow_id?: string;
   return_url?: string;
+  requested_scopes?: string[];
+  requested_applications?: string[];
 };
 
 export type MicrosoftAuthorizeResponse = MicrosoftConnectionStatus & {

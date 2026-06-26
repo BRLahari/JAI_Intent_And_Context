@@ -41,6 +41,7 @@ type RunMainPanelProps = {
   isLoadingMessages?: boolean;
   messagesError?: Error | null;
   onRetryMessages?: () => void;
+  onCreateRun?: () => void;
   emptySessionTitle?: string;
   emptySessionAgentName?: string;
   onBranchRun?: () => void;

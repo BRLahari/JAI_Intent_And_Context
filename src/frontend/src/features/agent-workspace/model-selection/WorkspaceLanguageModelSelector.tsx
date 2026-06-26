@@ -1,7 +1,10 @@
 import type { ChangeEvent } from "react";
 import { Button } from "@/components/ui/button";
+import type {
+  WorkspaceLanguageModelOption,
+  WorkspaceLanguageModelSelection,
+} from "./types";
 import { useAvailableLanguageModels } from "./useAvailableLanguageModels";
-import type { WorkspaceLanguageModelSelection } from "./types";
 
 type WorkspaceLanguageModelSelectorProps = {
   value?: WorkspaceLanguageModelSelection | null;
@@ -73,7 +76,11 @@ export function WorkspaceLanguageModelSelector({
         <option value="" disabled>
           Select a language model
         </option>
-        {Object.entries(groupedOptions).map(([provider, providerOptions]) => (
+        {(
+          Object.entries(groupedOptions) as Array<
+            [string, WorkspaceLanguageModelOption[]]
+          >
+        ).map(([provider, providerOptions]) => (
           <optgroup key={provider} label={provider}>
             {providerOptions.map((option) => (
               <option

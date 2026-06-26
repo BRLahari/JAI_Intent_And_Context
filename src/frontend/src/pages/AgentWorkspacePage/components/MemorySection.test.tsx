@@ -308,12 +308,19 @@ it("renders run-scoped memory entries", () => {
           rollbackAllowed: false,
           createdAt: "2026-06-08T00:00:00Z",
           traceEventId: null,
+          source: "workspace_memory_probe",
           metadata: {},
         },
       ],
     }),
   );
 
-  expect(screen.getByText("memory_smoke_code = ORCHID-731")).toBeInTheDocument();
+  expect(
+    screen.getByText("memory_smoke_code = ORCHID-731"),
+  ).toBeInTheDocument();
+  expect(screen.getByText("write")).toBeInTheDocument();
+  expect(
+    screen.getByText("Source: workspace_memory_probe", { exact: false }),
+  ).toBeInTheDocument();
   expect(screen.getByText("run")).toBeInTheDocument();
 });

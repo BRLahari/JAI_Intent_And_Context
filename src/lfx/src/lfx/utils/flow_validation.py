@@ -144,7 +144,7 @@ def collect_component_hash_lookups(
     type_to_hash: dict[str, set[str]] = {}
     all_hashes: set[str] = set()
 
-    for category_components in all_types_dict.values():
+    for category_name, category_components in all_types_dict.items():
         if not isinstance(category_components, Mapping):
             continue
 
@@ -163,8 +163,31 @@ def collect_component_hash_lookups(
             all_hashes.add(code_hash)
             for alias in get_component_type_aliases(component_name, component_data):
                 type_to_hash.setdefault(alias, set()).add(code_hash)
+            canonical_id = _canonical_component_id(category_name, component_data)
+            if canonical_id is not None:
+                type_to_hash.setdefault(canonical_id, set()).add(code_hash)
 
     return type_to_hash, all_hashes
+
+
+def _canonical_component_id(category_name: Any, component_data: Mapping[str, Any]) -> str | None:
+    """Return the canonical built-in extension ID for a component index entry."""
+    if not isinstance(category_name, str) or not category_name:
+        return None
+
+    metadata = component_data.get("metadata")
+    if not isinstance(metadata, Mapping):
+        return None
+
+    module = metadata.get("module")
+    if not isinstance(module, str) or "." not in module:
+        return None
+
+    class_name = module.rsplit(".", 1)[-1]
+    if not class_name:
+        return None
+
+    return f"ext:{category_name}:{class_name}@official"
 
 
 def collect_code_by_hash(

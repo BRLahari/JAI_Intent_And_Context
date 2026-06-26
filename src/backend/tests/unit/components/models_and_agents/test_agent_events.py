@@ -8,6 +8,7 @@ from langchain_core.messages import AIMessageChunk
 from lfx.base.agents.events import (
     _append_stream_text,
     _extract_output_text,
+    _extract_tool_output_text,
     handle_on_chain_end,
     handle_on_chain_start,
     handle_on_chain_stream,
@@ -44,6 +45,20 @@ def create_mock_send_message():
         return message
 
     return AsyncMock(side_effect=mock_send_message)
+
+
+def create_tracking_send_message():
+    """Track process_agent_events persistence calls while simulating DB ID assignment."""
+    calls = []
+
+    async def mock_send_message(message, skip_db_update=False):  # noqa: FBT002
+        snapshot = Message(**message.model_dump())
+        calls.append({"message": snapshot, "skip_db_update": skip_db_update})
+        if len(calls) == 1:
+            message.data["id"] = "test-message-id"
+        return message
+
+    return AsyncMock(side_effect=mock_send_message), calls
 
 
 @pytest.mark.asyncio
@@ -171,7 +186,7 @@ async def test_tool_end_event():
     result = await process_agent_events(create_event_iterator(events), agent_message, send_message)
 
     assert len(result.content_blocks) == 1
-    tool_content = result.content_blocks[0].contents[-1]
+    tool_content = next(content for content in result.content_blocks[0].contents if isinstance(content, ToolContent))
     assert tool_content.name == "test_tool"
     assert tool_content.output == "tool output"
 
@@ -770,6 +785,19 @@ def test_extract_output_text_chatbedrockconverse_compatibility():
     assert _extract_output_text([{"text": "Hello"}, {"index": 0}]) == "Hello"
 
 
+def test_extract_tool_output_text_accepts_only_safe_text_shapes():
+    assert _extract_tool_output_text("tool answer") == "tool answer"
+    assert _extract_tool_output_text(["first", "second"]) == "first\nsecond"
+    assert _extract_tool_output_text([{"text": "first"}, {"message": "second"}]) == "first\nsecond"
+    assert _extract_tool_output_text({"content": "content answer"}) == "content answer"
+    assert _extract_tool_output_text({"output": {"result": "nested answer"}}) == "nested answer"
+    assert _extract_tool_output_text({"error": {"message": "error answer"}}) == "error answer"
+    assert _extract_tool_output_text({"status": "ok", "rows": [{"id": 1}]}) == ""
+    assert _extract_tool_output_text([{"status": "ok"}, {"rows": [1]}]) == ""
+    assert _extract_tool_output_text("api_key=secret") == ""
+    assert len(_extract_tool_output_text("x" * 10_050)) == 10_000
+
+
 @pytest.mark.asyncio
 async def test_agent_streaming_no_text_accumulation():
     """Test that agent streaming sends individual token events without accumulating text."""
@@ -1012,7 +1040,9 @@ async def test_streaming_chunks_persist_without_agent_finish_output():
         {"event": "on_chat_model_stream", "data": {"chunk": AIMessageChunk(content="ORCHID")}},
         {"event": "on_chat_model_stream", "data": {"chunk": AIMessageChunk(content="-731")}},
     ]
-    agent_message = Message(sender=MESSAGE_SENDER_AI, sender_name="Agent", content_blocks=[ContentBlock(title="Agent Steps", contents=[])])
+    agent_message = Message(
+        sender=MESSAGE_SENDER_AI, sender_name="Agent", content_blocks=[ContentBlock(title="Agent Steps", contents=[])]
+    )
 
     result = await process_agent_events(create_event_iterator(events), agent_message, send_message)
 
@@ -1024,15 +1054,223 @@ async def test_tool_calling_stream_persists_final_answer_text():
     send_message = create_mock_send_message()
     answer = "ORCHID-731\nCompany data used: no."
     events = [
-        {"event": "on_tool_start", "name": "Workspace Memory Probe", "run_id": "run-1", "data": {"input": {"memory_key": "memory_smoke_code"}}},
-        {"event": "on_tool_end", "name": "Workspace Memory Probe", "run_id": "run-1", "data": {"output": "MEM_RECALLED: memory_smoke_code=ORCHID-731"}},
+        {
+            "event": "on_tool_start",
+            "name": "Workspace Memory Probe",
+            "run_id": "run-1",
+            "data": {"input": {"memory_key": "memory_smoke_code"}},
+        },
+        {
+            "event": "on_tool_end",
+            "name": "Workspace Memory Probe",
+            "run_id": "run-1",
+            "data": {"output": "MEM_RECALLED: memory_smoke_code=ORCHID-731"},
+        },
         {"event": "on_chat_model_stream", "data": {"chunk": AIMessageChunk(content=answer)}},
     ]
-    agent_message = Message(sender=MESSAGE_SENDER_AI, sender_name="Agent", content_blocks=[ContentBlock(title="Agent Steps", contents=[])])
+    agent_message = Message(
+        sender=MESSAGE_SENDER_AI, sender_name="Agent", content_blocks=[ContentBlock(title="Agent Steps", contents=[])]
+    )
 
     result = await process_agent_events(create_event_iterator(events), agent_message, send_message)
 
     assert result.text == answer
+
+
+@pytest.mark.parametrize(
+    ("tool_output", "expected"),
+    [
+        ("SMOKE_POLICY_ALLOWED: yes\nCompany data used: no.", "SMOKE_POLICY_ALLOWED: yes\nCompany data used: no."),
+        ("SMOKE_POLICY_DENIED: yes\nCompany data used: no.", "SMOKE_POLICY_DENIED: yes\nCompany data used: no."),
+        ({"ok": False, "error": {"message": "SMOKE_POLICY_DENIED: yes"}}, "SMOKE_POLICY_DENIED: yes"),
+        ({"error": {"message": "SMOKE_POLICY_DENIED: yes"}}, "SMOKE_POLICY_DENIED: yes"),
+        (
+            {"text": "SMOKE_POLICY_ALLOWED: yes\nCompany data used: yes."},
+            "SMOKE_POLICY_ALLOWED: yes\nCompany data used: yes.",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_tool_output_fallback_promotes_safe_tool_output_text(tool_output, expected):
+    send_message = create_mock_send_message()
+    events = [
+        {
+            "event": "on_tool_start",
+            "name": "Workspace Observation Tool",
+            "run_id": "run-1",
+            "data": {"input": {"query": "side effect only"}},
+        },
+        {
+            "event": "on_tool_end",
+            "name": "Workspace Observation Tool",
+            "run_id": "run-1",
+            "data": {"output": tool_output},
+        },
+    ]
+    agent_message = Message(
+        sender=MESSAGE_SENDER_AI,
+        sender_name="Agent",
+        content_blocks=[ContentBlock(title="Agent Steps", contents=[])],
+    )
+
+    result = await process_agent_events(create_event_iterator(events), agent_message, send_message)
+
+    assert result.text == expected
+    output_blocks = [
+        content
+        for block in result.content_blocks
+        for content in block.contents
+        if getattr(content, "type", None) == "text"
+        and isinstance(getattr(content, "header", None), dict)
+        and content.header.get("title") == "Output"
+    ]
+    assert len(output_blocks) == 1
+    assert output_blocks[0].text == expected
+    assert output_blocks[0].header == {"title": "Output", "icon": "MessageSquare"}
+    assert result.properties.state == "complete"
+
+
+@pytest.mark.asyncio
+async def test_tool_output_fallback_does_not_json_stringify_arbitrary_dict():
+    send_message = create_mock_send_message()
+    events = [
+        {
+            "event": "on_tool_start",
+            "name": "Workspace Observation Tool",
+            "run_id": "run-1",
+            "data": {"input": {"query": "side effect only"}},
+        },
+        {
+            "event": "on_tool_end",
+            "name": "Workspace Observation Tool",
+            "run_id": "run-1",
+            "data": {"output": {"status": "ok", "rows": [{"id": 1}]}},
+        },
+    ]
+    agent_message = Message(
+        sender=MESSAGE_SENDER_AI,
+        sender_name="Agent",
+        content_blocks=[ContentBlock(title="Agent Steps", contents=[])],
+    )
+
+    result = await process_agent_events(create_event_iterator(events), agent_message, send_message)
+
+    assert result.text == ""
+    assert not any(
+        getattr(content, "type", None) == "text"
+        and isinstance(getattr(content, "header", None), dict)
+        and content.header.get("title") == "Output"
+        for block in result.content_blocks
+        for content in block.contents
+    )
+
+
+@pytest.mark.asyncio
+async def test_input_block_user_prompt_is_not_promoted_without_output():
+    send_message = create_mock_send_message()
+    events = [
+        {
+            "event": "on_chain_start",
+            "data": {"input": {"input": "Please do not echo this user prompt.", "chat_history": []}},
+        },
+    ]
+    agent_message = Message(
+        sender=MESSAGE_SENDER_AI,
+        sender_name="Agent",
+        content_blocks=[ContentBlock(title="Agent Steps", contents=[])],
+    )
+
+    result = await process_agent_events(create_event_iterator(events), agent_message, send_message)
+
+    assert result.text == ""
+
+
+def _events_for_tool_output_fallback(
+    tool_output: Any | None = None, tool_input: Any | None = None
+) -> list[dict[str, Any]]:
+    end_data = {} if tool_output is None else {"output": tool_output}
+    return [
+        {
+            "event": "on_tool_start",
+            "name": "Workspace Observation Tool",
+            "run_id": "run-1",
+            "data": {"input": tool_input if tool_input is not None else {"query": "side effect only"}},
+        },
+        {
+            "event": "on_tool_end",
+            "name": "Workspace Observation Tool",
+            "run_id": "run-1",
+            "data": end_data,
+        },
+    ]
+
+
+def _assert_final_text_was_persisted_only_in_final_message(calls: list[dict[str, Any]], expected_text: str) -> None:
+    assert calls, "send_message_callback should have been called"
+    final_call = calls[-1]
+    assert final_call["skip_db_update"] is False
+    assert final_call["message"].text == expected_text
+
+    tool_end_calls = calls[1:-1]
+    assert tool_end_calls, "expected a skip_db_update call from handle_on_tool_end"
+    assert all(call["skip_db_update"] is True for call in tool_end_calls)
+    assert all(call["message"].text != expected_text for call in tool_end_calls)
+
+
+@pytest.mark.parametrize(
+    ("tool_output", "expected"),
+    [
+        ("SMOKE_POLICY_ALLOWED: yes\nCompany data used: no.", "SMOKE_POLICY_ALLOWED: yes\nCompany data used: no."),
+        ("SMOKE_POLICY_DENIED: yes\nCompany data used: no.", "SMOKE_POLICY_DENIED: yes\nCompany data used: no."),
+        ({"ok": False, "error": {"message": "SMOKE_POLICY_DENIED: yes"}}, "SMOKE_POLICY_DENIED: yes"),
+        ({"error": {"message": "SMOKE_POLICY_DENIED: yes"}}, "SMOKE_POLICY_DENIED: yes"),
+        (
+            "MEM_STORED: memory_smoke_code=ORCHID-731\nCompany data used: no.",
+            "MEM_STORED: memory_smoke_code=ORCHID-731\nCompany data used: no.",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_process_agent_events_promotes_safe_tool_outputs_without_agent_finish(tool_output, expected):
+    send_message, calls = create_tracking_send_message()
+    agent_message = Message(
+        sender=MESSAGE_SENDER_AI,
+        sender_name="Agent",
+        content_blocks=[ContentBlock(title="Agent Steps", contents=[])],
+    )
+
+    result = await process_agent_events(
+        create_event_iterator(_events_for_tool_output_fallback(tool_output)), agent_message, send_message
+    )
+
+    assert result.text == expected
+    _assert_final_text_was_persisted_only_in_final_message(calls, expected)
+
+
+@pytest.mark.parametrize(
+    ("tool_output", "tool_input"),
+    [
+        ({"raw": {"payload": "hidden"}}, {"query": "do not promote me"}),
+        (None, {"query": "SMOKE_POLICY_ALLOWED: yes\nCompany data used: no."}),
+        ({"raw": {"payload": "hidden"}}, {"query": "SMOKE_POLICY_DENIED: yes\nCompany data used: no."}),
+    ],
+)
+@pytest.mark.asyncio
+async def test_process_agent_events_does_not_promote_raw_output_or_tool_input(tool_output, tool_input):
+    send_message, calls = create_tracking_send_message()
+    agent_message = Message(
+        sender=MESSAGE_SENDER_AI,
+        sender_name="Agent",
+        content_blocks=[ContentBlock(title="Agent Steps", contents=[])],
+    )
+
+    result = await process_agent_events(
+        create_event_iterator(_events_for_tool_output_fallback(tool_output, tool_input)), agent_message, send_message
+    )
+
+    assert result.text == ""
+    assert calls[-1]["skip_db_update"] is False
+    assert all(call["message"].text == "" for call in calls)
 
 
 @pytest.mark.asyncio
@@ -1042,7 +1280,9 @@ async def test_agent_finish_output_replaces_streaming_text():
         {"event": "on_chat_model_stream", "data": {"chunk": AIMessageChunk(content="partial")}},
         {"event": "on_chain_end", "data": {"output": AgentFinish(return_values={"output": "final answer"}, log="")}},
     ]
-    agent_message = Message(sender=MESSAGE_SENDER_AI, sender_name="Agent", content_blocks=[ContentBlock(title="Agent Steps", contents=[])])
+    agent_message = Message(
+        sender=MESSAGE_SENDER_AI, sender_name="Agent", content_blocks=[ContentBlock(title="Agent Steps", contents=[])]
+    )
 
     result = await process_agent_events(create_event_iterator(events), agent_message, send_message)
 
@@ -1053,11 +1293,16 @@ async def test_agent_finish_output_replaces_streaming_text():
 async def test_non_text_tool_use_stream_chunks_do_not_pollute_message_text():
     send_message = create_mock_send_message()
     events = [
-        {"event": "on_chat_model_stream", "data": {"chunk": AIMessageChunk(content=[{"type": "tool_use", "name": "tool"}])}},
-        {"event": "on_chat_model_stream", "data": {"chunk": AIMessageChunk(content=[{"partial_json": "{\\\"x"}])}},
+        {
+            "event": "on_chat_model_stream",
+            "data": {"chunk": AIMessageChunk(content=[{"type": "tool_use", "name": "tool"}])},
+        },
+        {"event": "on_chat_model_stream", "data": {"chunk": AIMessageChunk(content=[{"partial_json": '{\\"x'}])}},
         {"event": "on_chat_model_stream", "data": {"chunk": AIMessageChunk(content=[{"index": 0}])}},
     ]
-    agent_message = Message(sender=MESSAGE_SENDER_AI, sender_name="Agent", content_blocks=[ContentBlock(title="Agent Steps", contents=[])])
+    agent_message = Message(
+        sender=MESSAGE_SENDER_AI, sender_name="Agent", content_blocks=[ContentBlock(title="Agent Steps", contents=[])]
+    )
 
     result = await process_agent_events(create_event_iterator(events), agent_message, send_message)
 

@@ -144,6 +144,33 @@ Notification display counts in run detail and TopBar summaries are `notification
 
 `GET /api/v1/workspace/evidence-scopes` returns `items[]` with `id`, `scope`, `tenantId`, `runCount`, `disabled`, and `disabledReason`. The authoritative field for selecting an evidence scope is the persisted `WorkspaceEvidenceScope.id` UUID. Run-derived scopes that do not have a persisted UUID remain visible for context but are returned with `id: null`, `disabled: true`, and a `disabledReason`; clients must treat them as unavailable/context-only and must not send the textual `scope` value as `evidenceScopeId`. Shared run creation must still omit `evidenceScopeId`; only run message endpoints such as `/runs/{run_id}/messages/stream` may receive a validated UUID evidence scope id.
 
+
+## Workspace stream startup, build, and diagnostics contract
+
+`POST /api/v1/workspace/runs/{run_id}/messages/stream` has a strict startup order:
+
+1. Persist the user message and transition the run to `RUNNING`.
+2. Run workspace preflight over the saved execution flow.
+3. Start the build job and record `workspace.build.started`.
+4. Only after preflight succeeds and build startup has begun may the endpoint yield the first SSE envelope to the client.
+
+Preflight and build-start therefore happen before the first SSE yield. If preflight fails, no build starts and the stream returns the safe failure sequence instead of a partial build stream. The client should still tolerate network buffering, but backend code must not emit user-visible stream chunks before it knows whether the flow can be built.
+
+`workspace.build.started` is the canonical event that a Workspace run passed preflight and entered build execution. It should include safe identifiers such as `runId`, `sessionId`, `sourceFlowId`, and the backend build/job UUID when available. It must not include raw prompts, SQL, tool payloads, credentials, tokens, secrets, API keys, or reasoning content.
+
+Workspace enforces an active-run guard before creating or streaming another prompt for the same selected run/session. A run already in `PENDING`, `RUNNING`, or `BLOCKED` is considered active. The guard prevents duplicate build jobs and duplicate assistant output for the same run; callers should wait for completion/failure, cancel the active run, or create a new run before submitting again.
+
+The no-visible-assistant-output guard is separate from cancellation and preflight. A run is successful only after a non-empty visible assistant `message.delta` or visible assistant `message.created` is observed. Hidden assistant artifacts, empty assistant messages, build metadata, trace events, tool events, and `message.completed` alone do not count as visible output. If the build exits without visible assistant output, the run fails with `reason="no_visible_assistant_response"`.
+
+The build stream has two watchdog windows:
+
+- **First-event timeout:** after `workspace.build.started`, the runtime waits for the first build-queue event. If no event arrives before the configured first-event timeout, the run fails with a safe build-timeout diagnostic instead of hanging indefinitely.
+- **Idle timeout:** after the first build event, the runtime uses build-queue activity as the heartbeat. Long-running builds may remain quiet between SSE-visible envelopes, but they must still produce queue activity before the idle timeout. If the queue is idle beyond that timeout, the run fails with a safe idle-timeout diagnostic.
+
+Flow output mapping is intentionally conservative. `end_vertex` identifies the terminal graph vertex whose output should become assistant-visible content, while `build_data` carries the sanitized build result payload. The runtime maps `end_vertex` to `build_data` only when the vertex exists in the saved graph and the mapped output is a safe, user-visible assistant message or text value. It must not promote arbitrary component internals, hidden outputs, tool input/output payloads, raw SQL, prompts, binary/file payloads, secrets, credentials, tokens, API keys, or reasoning traces into the conversation. If mapping fails or maps only to hidden/empty content, the no-visible-assistant-output guard fails the run rather than fabricating an answer.
+
+Diagnostics and support tooling must use the canonical persisted run UUID from `WorkspaceRun.id` and workspace API routes. `RUN-*` values are display labels only; they are not stable lookup keys, authorization keys, or diagnostics identifiers.
+
 ## Rolling-window user usage summary
 
 Agent Workspace exposes read-only rolling-window usage endpoints for the TopBar usage pills:
@@ -609,7 +636,7 @@ When `initialMessage` is present, creation persists that text through the existi
 
 The update schema is `WorkspaceRunUpdate` and accepts only `title`, `scopeLocked`/`scope_locked`, `pinned`, and `metadata`. `metadata` is not a generic raw-metadata write surface: the service copies only safe display flags (`scope_locked`, `scopeLocked`, and `pinned`) into stored run metadata and ignores unrelated metadata keys. Unknown or protected top-level fields are rejected with `422`; the route does not allow arbitrary ownership, tenant, scope, status, timestamps, session, trace, parent, environment, source-flow, virtual-flow, user, or execution-context mutation. Shared/public run access is resolved from persisted run metadata and the server-derived virtual flow id for the current user; client-provided virtual/source/user/tenant identifiers are ignored for authority.
 
-### Rolling-window user usage summary
+## Rolling-window user usage summary
 
 Agent Workspace exposes read-only rolling-window usage endpoints for the TopBar usage pills:
 
@@ -1374,8 +1401,46 @@ Guardrail display-message sanitization treats prompt-labeled runtime content as 
 
 Workspace run streaming consumes the build queue directly rather than using the Playground `create_flow_response()` streaming path. The Workspace stream therefore maintains its own build-queue activity heartbeat while it is waiting for queue output. This keeps quiet but valid long-running builds from being cancelled solely because no SSE-visible queue event was emitted for a watchdog interval.
 
-A Workspace run is only marked `COMPLETED` after visible assistant output has been observed, either as a non-empty `message.delta` or as a visible assistant `message.created`/`message.completed` event. Hidden or empty assistant `add_message` events remain trace-only diagnostics and do not count as an answer. If the build ends without visible assistant output, Workspace marks the run `FAILED`, emits a `workspace.error`, and records a safe trace diagnostic with `reason="no_visible_assistant_response"`. If the build is cancelled or the queue closes before an answer, Workspace records `reason="build_cancelled"` and also fails the run.
+A Workspace run is only marked `COMPLETED` after visible assistant output has been observed, either as a non-empty `message.delta` or as a visible assistant `message.created` event. A `message.completed` event does not establish visible output by itself; it only completes an answer that was already visible. Hidden or empty assistant `add_message` events remain trace-only diagnostics and do not count as an answer. If the build ends without visible assistant output, Workspace marks the run `FAILED`, emits a `workspace.error`, and records a safe trace diagnostic with `reason="no_visible_assistant_response"`. If the build is cancelled or the queue closes before an answer, Workspace records `reason="build_cancelled"` and also fails the run.
 
 The diagnostic payload includes only safe counters, run/session/job identifiers, and event counts. It must not include raw SQL, raw tool input/output, private prompts, credentials, tokens, or reasoning content.
 
 Runtime observations for Evidence and Guardrails continue to be written through the Workspace observation recorder. Evidence sources are emitted as `evidence.source.created`; guardrail decisions are emitted as `guardrail.check.updated`. Empty-state UI distinguishes a completed answer with no evidence from a failed/no-answer run where evidence and guardrails are unavailable.
+
+## Workspace runtime preflight and smoke-flow contracts
+
+Before Agent Workspace starts a flow build, the Workspace runtime runs a safe preflight over the saved execution flow. The preflight migrates the flow payload and fails early for Workspace-incompatible state instead of starting the build and waiting for a hidden runtime exception.
+
+Preflight currently blocks these cases:
+
+- **Missing components:** if payload migration reports `component-not-found-with-hint`, the run fails before build start with `workspace.error` text `Missing component: <component>`. The trace event payload uses `reason="workspace_flow_preflight_failed"`, includes `missingComponents`, `nodeLocations`, `sourceFlowId`, and `runId`, and deliberately does not emit a later `no_visible_assistant_response` diagnostic for the same run.
+- **Policies Generate mode:** Policies nodes configured for **Generate** are blocked in Workspace runtime. The preflight failure uses the same `workspace_flow_preflight_failed` trace reason and points `nodeLocations` at the offending Policies node. Use **Guard** mode for Workspace execution.
+
+The preflight payload is safe for the Trace inspector. It contains component names, node ids, run id, and source flow id only; it must not include raw SQL, prompts, tool payloads, credentials, tokens, API keys, secrets, or reasoning content.
+
+### Policies Generate vs Guard in Workspace runtime
+
+The Policies component has two distinct activities:
+
+- **Generate** runs ToolGuard buildtime and writes guard artifacts under `tmp_toolguard/{project_name}/`. This is a development/build step and is not supported inside Agent Workspace runtime preflight.
+- **Guard** loads previously generated guard artifacts and wraps tools for runtime policy checks. Workspace smoke and production flows should use Guard mode so runtime policy decisions can be recorded in the Guardrails tab.
+
+If a flow still contains a Generate-mode Policies node, Workspace marks the run failed before build start, emits `workspace.error`, and records a `workspace_flow_preflight_failed` trace event. Generate guard artifacts outside Workspace, save the flow with Policies set to Guard, and rerun the Workspace session.
+
+### Smoke flow expected outputs
+
+The Workspace runtime smoke flows are intentionally deterministic:
+
+- **Memory store:** the smoke flow Custom Component memory probe with a non-private scope returns `MEM_STORED: <key>=<value>` and writes a memory observation. With `private`, `sensitive`, or `restricted` scope, the visible result is key-only: `MEM_STORED: <key>`.
+- **Memory recall:** the smoke flow Custom Component memory probe returns `MEM_RECALLED: <key>=<value>` for non-private scopes and `MEM_RECALLED: <key>` for private/sensitive/restricted scopes. Recall does not write a new memory observation.
+- **Memory clear:** the smoke flow Custom Component memory probe returns `MEM_CLEARED: <key>` and writes a delete memory observation.
+- **Policies Evidence smoke:** the repository-owned smoke fixture uses a static visible answer to validate the conversation path. It is expected to include:
+
+  ```text
+  Active customers by support plan:
+  - Business: 2
+  - Enterprise: 2
+  Company data used: yes
+  ```
+
+  The fixture's in-memory SQL node may not record Evidence metadata unless the runtime is wired to a seeded database or another source that emits evidence observations. Do not treat `queryHash` evidence as guaranteed for the repository-owned smoke fixture. When Evidence metadata is recorded, frontend-facing evidence and guardrail records must remain sanitized and must not store raw SQL, table row payloads, secrets, or API keys.

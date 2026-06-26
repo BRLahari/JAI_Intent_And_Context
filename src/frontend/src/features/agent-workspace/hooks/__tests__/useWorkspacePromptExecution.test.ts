@@ -44,7 +44,9 @@ const runningRun = {
   status: "RUNNING" as const,
 } as AgentWorkspaceRun;
 
-const makeOptions = (overrides = {}) => ({
+const makeOptions = (
+  overrides: Partial<Parameters<typeof useWorkspacePromptExecution>[0]> = {},
+): Parameters<typeof useWorkspacePromptExecution>[0] => ({
   sourceFlowId: "flow-1",
   selectedSession: persistedSession,
   selectedRunId: "run-1",
@@ -109,7 +111,7 @@ describe("useWorkspacePromptExecution", () => {
     );
   });
 
-  it("adds an optimistic persisted user message with display file refs before streaming", async () => {
+  it("does not add an optimistic persisted user message before streaming is accepted", async () => {
     window.localStorage.clear();
     const options = makeOptions({
       selectedConversationSessionId: "session-1",
@@ -131,22 +133,16 @@ describe("useWorkspacePromptExecution", () => {
       });
     });
 
+    expect(streamWorkspaceRunMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        runId: "run-1",
+        text: "show file",
+        files: ["flow/generated-storage-name.txt"],
+      }),
+    );
     expect(
       clientConversationStore.getMessages("virtual-flow-1", "session-1"),
-    ).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          role: "user",
-          text: "show file",
-          files: [
-            expect.objectContaining({
-              filePath: "flow/generated-storage-name.txt",
-              name: "Original Name.txt",
-            }),
-          ],
-        }),
-      ]),
-    );
+    ).toEqual([]);
   });
 
   it("calls the stream completion callback with the canonical session id and run id", async () => {

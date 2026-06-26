@@ -197,6 +197,45 @@ class TestSQLComponent(ComponentTestBaseWithoutClient):
         assert default_kwargs["query"] not in observation.metadata.values()
         assert "sql" not in {key.lower() for key in observation.metadata}
 
+    def test_run_sql_query_emits_sanitized_evidence_with_workspace_context(
+        self, component_class: type[SQLComponent], default_kwargs
+    ):
+        """The run_sql_query tool path records table evidence with a query hash and no raw SQL."""
+        import asyncio
+
+        from lfx.observability.workspace import (
+            WorkspaceObservationContext,
+            set_workspace_observation_recorder,
+            workspace_observation_context,
+        )
+
+        class Recorder:
+            def __init__(self) -> None:
+                self.evidence = []
+
+            async def record_evidence_source(self, context: WorkspaceObservationContext, observation) -> None:
+                self.evidence.append((context, observation))
+
+        async def run() -> Recorder:
+            recorder = Recorder()
+            with workspace_observation_context(run_id="run-sql-tool"):
+                async with set_workspace_observation_recorder(recorder):
+                    component = component_class(**default_kwargs)
+                    result = await asyncio.to_thread(component.run_sql_query)
+                    assert isinstance(result, DataFrame)
+            return recorder
+
+        recorder = asyncio.run(run())
+
+        assert len(recorder.evidence) == 1
+        _context, observation = recorder.evidence[0]
+        assert observation.source_type == "table"
+        assert observation.name == "test"
+        assert observation.metadata["table"] == "test"
+        assert "queryHash" in observation.metadata
+        assert default_kwargs["query"] not in observation.metadata.values()
+        assert "sql" not in {key.lower() for key in observation.metadata}
+
     def test_sql_component_without_workspace_context_is_unchanged(
         self, component_class: type[SQLComponent], default_kwargs
     ):

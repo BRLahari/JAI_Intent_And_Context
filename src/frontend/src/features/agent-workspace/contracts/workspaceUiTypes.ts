@@ -27,6 +27,7 @@ export type WorkspaceSidebarSessionItem = LocalShellSessionMarker & {
   timeLabel: string;
   status: RunStatus;
   runId?: string;
+  runDisplayId?: string;
   updatedAt?: string | null;
   isDefault?: boolean;
   hasMessages?: boolean;

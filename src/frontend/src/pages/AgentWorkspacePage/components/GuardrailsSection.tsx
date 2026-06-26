@@ -177,6 +177,20 @@ const getAllowedMetadata = (metadata?: Record<string, unknown>) => {
   ].filter((item): item is string => Boolean(item));
 };
 
+const formatEventTimestamp = (timestamp: string) => {
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) {
+    return timestamp;
+  }
+
+  return date.toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+};
+
 const renderDetailWithMetadata = ({
   detail,
   metadata,
@@ -255,22 +269,46 @@ function renderEventRow({
 }) {
   return (
     <div key={event.id}>
-      <div className="grid grid-cols-[64px_1fr] gap-2 py-1.5">
-        <span className="text-[11px]" style={{ color: theme.textTertiary }}>
-          {event.timestamp}
-        </span>
+      <div className="grid min-w-0 grid-cols-1 gap-1 py-1.5 sm:grid-cols-[96px_minmax(0,1fr)] sm:gap-2">
+        <time
+          className="text-[11px] tabular-nums"
+          dateTime={event.timestamp}
+          title={event.timestamp}
+          style={{ color: theme.textTertiary }}
+        >
+          {formatEventTimestamp(event.timestamp)}
+        </time>
         <div className="min-w-0">
-          <span className="text-[12px]" style={{ color: theme.textPrimary }}>
+          <p
+            className="whitespace-pre-wrap break-words text-[12px]"
+            style={{ color: theme.textPrimary }}
+          >
             {event.message}
-          </span>
-          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[10px]">
-            <span style={{ color: theme.textTertiary }}>{event.checkId}</span>
+          </p>
+          <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5 text-[10px]">
+            <span
+              className="min-w-0 max-w-full truncate"
+              title={event.checkId}
+              style={{ color: theme.textTertiary }}
+            >
+              {event.checkId}
+            </span>
             {getAllowedMetadata(event.metadata).map((label) => (
-              <span key={label} style={{ color: theme.textTertiary }}>
+              <span
+                key={label}
+                className="min-w-0 max-w-full truncate rounded-full border px-1.5 py-0.5"
+                title={label}
+                style={{
+                  color: theme.textTertiary,
+                  borderColor: theme.panelBorder,
+                }}
+              >
                 {label}
               </span>
             ))}
-            <StatusPill status={event.status} theme={theme} />
+            <span className="shrink-0">
+              <StatusPill status={event.status} theme={theme} />
+            </span>
           </div>
         </div>
       </div>
@@ -328,7 +366,7 @@ export function GuardrailsSection({
         message={
           runStatus === "failed"
             ? "Guardrails are unavailable because the run failed before policy checks completed."
-            : "No guardrail checks or events yet"
+            : "No policies configured for this run."
         }
         theme={theme}
         testId="guardrails-section-empty"
@@ -337,6 +375,8 @@ export function GuardrailsSection({
   }
 
   const { summary, checks, events } = guardrails;
+  const showPartialFailureWarning =
+    fallbackRun?.status?.toLowerCase() === "failed";
   const statusColor =
     summary.status === "failed"
       ? theme.error
@@ -352,6 +392,19 @@ export function GuardrailsSection({
 
   return (
     <section className="space-y-3 text-xs">
+      {showPartialFailureWarning ? (
+        <div
+          className="rounded-lg border px-3 py-2 text-[12px]"
+          style={{
+            borderColor: theme.warningBorder,
+            color: theme.warning,
+            backgroundColor: theme.surface,
+          }}
+          data-testid="guardrails-section-partial-failure-warning"
+        >
+          Run failed after collecting partial observations.
+        </div>
+      ) : null}
       <article
         className="rounded-lg border p-4"
         style={{

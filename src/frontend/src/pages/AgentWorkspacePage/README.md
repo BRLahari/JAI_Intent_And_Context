@@ -83,6 +83,11 @@ Inspector data and bottom TraceConsole data are separate even when they hit rela
 - Reducer/normalizer tests cover stream event compatibility, tab dots, evidence/guardrails/memory/ops normalization, topbar summary mapping, and run-status helpers.
 - Workspace API hook tests cover shared-session/create-run/patch/cancel hook contracts; Playwright coverage exercises session-first shared workspace flows.
 
+
+### Diagnostics identifiers
+
+Diagnostics, support links, and API calls must use the persisted workspace run UUID returned as `runId`. `RUN-*` strings are display-only labels for users and must not be used as route params, cache keys that imply authority, or backend lookup identifiers.
+
 ### Known API contract assumptions
 
 - Public/shared route flow initialization uses `useGetFlow({ public: true })`; owner/private workspace support must be a separate route/hook contract.

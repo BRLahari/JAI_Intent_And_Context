@@ -131,7 +131,7 @@ def load_migration_table(
             location=str(target),
             hint=(
                 "Each entry must populate exactly one of "
-                "{bare_class_name, import_path, legacy_slot} and a valid "
+                "{bare_class_name, import_path, legacy_slot, legacy_name} and a valid "
                 "'ext:<bundle>:<Class>@<slot>' target."
             ),
         )

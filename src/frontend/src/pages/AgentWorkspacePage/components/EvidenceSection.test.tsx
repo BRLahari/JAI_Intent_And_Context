@@ -123,7 +123,11 @@ describe("EvidenceSection", () => {
             sourceType: "table",
             confidence: 0.92,
             freshness: "3m",
-            metadata: { freshnessScore: 96, warehouse: "analytics" },
+            metadata: {
+              freshnessScore: 96,
+              warehouse: "analytics",
+              queryHash: "hash-123",
+            },
             createdAt: "2026-06-08T12:00:00Z",
           },
         ],
@@ -142,11 +146,15 @@ describe("EvidenceSection", () => {
     expect(within(section).getAllByText("3m")).toHaveLength(2);
     expect(within(section).getByText("Metadata")).toBeInTheDocument();
     expect(
-      within(section).getByText("freshnessScore: 1 · warehouse: 1"),
+      within(section).getByText(
+        "freshnessScore: 1 · queryHash: 1 · warehouse: 1",
+      ),
     ).toBeInTheDocument();
     expect(within(section).getAllByText("Revenue warehouse")).toHaveLength(2);
     expect(
-      within(section).getByText("table · fresh 3m · conf 92%"),
+      within(section).getByText(
+        "table · fresh 3m · conf 92% · queryHash hash-123",
+      ),
     ).toBeInTheDocument();
 
     expect(screen.queryByText("Warehouse")).not.toBeInTheDocument();
@@ -154,6 +162,7 @@ describe("EvidenceSection", () => {
     expect(screen.queryByText("Query hash")).not.toBeInTheDocument();
     expect(screen.queryByText("Policy corpus")).not.toBeInTheDocument();
     expect(screen.queryByText("Source ledger")).not.toBeInTheDocument();
+    expect(section).not.toHaveTextContent("SELECT");
     expect(
       screen.queryByText("Conversation transcript"),
     ).not.toBeInTheDocument();

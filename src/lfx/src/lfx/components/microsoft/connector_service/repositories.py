@@ -149,6 +149,7 @@ class MicrosoftConnectorRepository(Generic[ConnectionModelT, TokenRecordModelT, 
         *,
         revoked_at: datetime | None = None,
         expires_at: datetime | None = None,
+        granted_scopes: Sequence[str] | None = None,
     ) -> ConnectionModelT | None:
         """Update a connection status using shared domain status values."""
         connection = await self.get_connection(connection_id)
@@ -159,6 +160,8 @@ class MicrosoftConnectorRepository(Generic[ConnectionModelT, TokenRecordModelT, 
             connection.expires_at = expires_at
         if revoked_at is not None and self._has_model_attr(connection, "revoked_at"):
             connection.revoked_at = revoked_at
+        if granted_scopes is not None and self._has_model_attr(connection, "granted_scopes"):
+            connection.granted_scopes = list(granted_scopes)
         self._touch_updated_at(connection)
         await self._commit_refresh(connection)
         return connection

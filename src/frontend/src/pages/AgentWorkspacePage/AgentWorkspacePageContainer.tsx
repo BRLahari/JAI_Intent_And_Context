@@ -6,9 +6,10 @@ import { v4 as uuid } from "uuid";
 import AlertDisplayArea from "@/alerts/displayArea";
 import { useGetConfig } from "@/controllers/API/queries/config/use-get-config";
 import {
-  type WorkspaceRunMessageListResponse,
-  type WorkspaceRunSummary,
   useGetWorkspaceUserUsageWindow,
+  type WorkspaceRunMessageListResponse,
+  type WorkspaceRunMessageRead,
+  type WorkspaceRunSummary,
 } from "@/controllers/API/queries/workspace";
 import type {
   WorkspaceSessionGroup,
@@ -38,11 +39,12 @@ import {
   mapSharedWorkspaceSession,
   orderWorkspaceSessionsWithDefaultFirst,
 } from "@/features/agent-workspace/utils/workspaceSessionMappers";
+import type { ConversationMessage as LegacyConversationMessage } from "@/features/conversation/contracts/conversationMessage";
 import type { ConversationMessage } from "@/features/conversation/contracts/conversationTypes";
 import { useConversationMessages } from "@/features/conversation/hooks/useConversationMessages";
 import { clientConversationStore } from "@/features/conversation/storage/clientConversationStore";
-import { normalizeConversationMessage } from "@/features/conversation/utils/normalizeConversationMessage";
 import { summarizeConversationTokenUsage } from "@/features/conversation/utils/conversationTokenUsage";
+import { normalizeConversationMessage } from "@/features/conversation/utils/normalizeConversationMessage";
 import useAlertStore from "@/stores/alertStore";
 import { useDarkStore } from "@/stores/darkStore";
 import { useUtilityStore } from "@/stores/utilityStore";
@@ -53,7 +55,6 @@ import { RunInspectorPanel } from "./components/RunInspectorPanel";
 import { RunMainPanel } from "./components/RunMainPanel";
 import { RunSidebar } from "./components/RunSidebar";
 import { WorkspaceRunMenuDialog } from "./components/WorkspaceRunMenuDialog";
-import { upsertConversationMessage } from "./utils/workspaceConversationCache";
 import { WorkspaceTopBar } from "./components/WorkspaceTopBar";
 import {
   DEFAULT_TRACE_HEIGHT,
@@ -75,6 +76,7 @@ import {
 } from "./hooks/workspaceRunEventsReducer";
 import { workspaceDarkTheme, workspaceLightTheme } from "./theme";
 import type { AgentWorkspaceRun } from "./types";
+import { upsertConversationMessage } from "./utils/workspaceConversationCache";
 import { mergeWorkspaceRunTopBarSummary } from "./workspaceRunTopBarSummary";
 
 const isMacLikePlatform = () =>
@@ -176,8 +178,23 @@ const formatWorkspaceRunTimeLabel = (timestamp?: string) => {
 };
 
 const normalizeStreamConversationMessage = (
-  message: Parameters<typeof normalizeConversationMessage>[0],
-) => normalizeConversationMessage(message) as ConversationMessage;
+  message: WorkspaceRunMessageRead | Record<string, unknown>,
+): ConversationMessage => normalizeConversationMessage({ ...message });
+
+const toLegacyConversationMessage = (
+  message: ConversationMessage,
+): LegacyConversationMessage => ({
+  ...message,
+  sender: message.senderName,
+  contentBlocks: message.contentBlocks.filter(
+    (block): block is Record<string, unknown> =>
+      typeof block === "object" && block !== null && !Array.isArray(block),
+  ),
+});
+
+const toLegacyConversationMessages = (
+  messages: ConversationMessage[],
+): LegacyConversationMessage[] => messages.map(toLegacyConversationMessage);
 
 const applyConversationDelta = (
   messages: ConversationMessage[] | undefined,
@@ -352,6 +369,14 @@ export function AgentWorkspacePageContainer() {
     selectedSessionId: selectedConversationSessionId,
     enabled: Boolean(sourceFlowId),
   });
+
+  const getConversationQueryKey = useCallback(
+    (sessionId?: string) =>
+      sessionId
+        ? ["useConversationMessages", sourceFlowId, sessionId]
+        : ["useConversationMessages", sourceFlowId],
+    [sourceFlowId],
+  );
   const selectedSessionTokenUsage = useMemo(
     () =>
       summarizeConversationTokenUsage(
@@ -423,10 +448,6 @@ export function AgentWorkspacePageContainer() {
       );
       let streamStatus = metadataReduction.status;
       let streamError = metadataReduction.error;
-      const getConversationQueryKey = (sessionId?: string) =>
-        sessionId
-          ? ["useConversationMessages", sourceFlowId, sessionId]
-          : ["useConversationMessages", sourceFlowId];
       const identity = conversationMessagesQuery.identity;
 
       if (
@@ -502,7 +523,7 @@ export function AgentWorkspacePageContainer() {
         if (!identity.isAuthenticatedUser) {
           clientConversationStore.appendOrUpdateMessage(
             identity.virtualFlowId,
-            message,
+            toLegacyConversationMessage(message),
           );
         }
       } else if (normalizedEvent.kind === "message.delta") {
@@ -545,10 +566,12 @@ export function AgentWorkspacePageContainer() {
           ) as ConversationMessage[];
           clientConversationStore.setMessages(
             identity.virtualFlowId,
-            applyConversationDelta(
-              existingMessages,
-              partialMessage,
-              normalizedEvent.delta,
+            toLegacyConversationMessages(
+              applyConversationDelta(
+                existingMessages,
+                partialMessage,
+                normalizedEvent.delta,
+              ),
             ),
           );
         }
@@ -608,7 +631,7 @@ export function AgentWorkspacePageContainer() {
       selectedRunIdRef,
       selectedSessionIdRef,
       selectedSessionRef,
-      sourceFlowId,
+      getConversationQueryKey,
       syncWorkspaceSessions,
     ],
   );
@@ -822,7 +845,12 @@ export function AgentWorkspacePageContainer() {
             queryKey: ["useGetWorkspaceRunMessages", eventRunId],
           });
           queryClient.invalidateQueries({
-            queryKey: ["useConversationMessages", sourceFlowId],
+            queryKey: getConversationQueryKey(
+              reduction.session?.id ?? selectedSessionIdRef.current,
+            ),
+          });
+          queryClient.invalidateQueries({
+            queryKey: getConversationQueryKey(),
           });
           if (eventRunId === currentSelectedRunId) {
             void refetchWorkspaceRunMessages();
@@ -898,6 +926,7 @@ export function AgentWorkspacePageContainer() {
       queryClient,
       hasActiveSharedSessionSearchOrFilter,
       invalidateUsageWindowQuery,
+      getConversationQueryKey,
       reconcileWorkspaceSessionFromStream,
       refetchWorkspaceRunDetail,
       refetchWorkspaceRunTopBar,
@@ -1339,7 +1368,10 @@ export function AgentWorkspacePageContainer() {
         queryKey: ["useGetWorkspaceRunMessages", runId],
       });
       queryClient.invalidateQueries({
-        queryKey: ["useConversationMessages", sourceFlowId],
+        queryKey: getConversationQueryKey(selectedConversationSessionId),
+      });
+      queryClient.invalidateQueries({
+        queryKey: getConversationQueryKey(),
       });
       queryClient.invalidateQueries({
         queryKey: ["useGetWorkspaceRunDetail", runId],
@@ -1366,6 +1398,7 @@ export function AgentWorkspacePageContainer() {
     },
     [
       consoleRawEventsEnabled,
+      getConversationQueryKey,
       queryClient,
       refetchConsoleWorkspaceRunEvents,
       refetchWorkspaceRunDetail,
@@ -1422,7 +1455,7 @@ export function AgentWorkspacePageContainer() {
       runId: string;
     }) => {
       queryClient.invalidateQueries({
-        queryKey: ["useConversationMessages", sourceFlowId, canonicalSessionId],
+        queryKey: getConversationQueryKey(canonicalSessionId),
       });
       queryClient.invalidateQueries({
         queryKey: ["useGetWorkspaceRunDetail", runId],
@@ -1444,12 +1477,12 @@ export function AgentWorkspacePageContainer() {
       ]);
     },
     [
+      getConversationQueryKey,
       queryClient,
       refetchWorkspaceRunDetail,
       refetchWorkspaceRunTopBar,
       refreshSharedWorkspaceSessions,
       selectedRunIdRef,
-      sourceFlowId,
       usageWindowQuery,
       usageWindowQueryKey,
     ],
@@ -1470,6 +1503,8 @@ export function AgentWorkspacePageContainer() {
         status: AgentWorkspaceRun["status"];
         updatedAt?: string;
         createdAt?: string;
+        runDisplayId?: string;
+        displayId?: string;
       };
     }) => {
       // Local UI shells are intentionally ephemeral: they become persisted
@@ -1481,6 +1516,8 @@ export function AgentWorkspacePageContainer() {
                 ...session,
                 id: canonicalSessionId,
                 runId: response.id,
+                runDisplayId:
+                  response.runDisplayId ?? response.displayId ?? response.id,
                 status: response.status,
                 isLocalShell: false,
                 timeLabel: formatWorkspaceRunTimeLabel(
@@ -1616,7 +1653,7 @@ export function AgentWorkspacePageContainer() {
     onPromptStreamComplete: refreshCompletedPromptStreamData,
     onOptimisticUserMessage: ({ message, sessionId }) => {
       queryClient.setQueriesData<ConversationMessage[]>(
-        { queryKey: ["useConversationMessages", sourceFlowId, sessionId] },
+        { queryKey: getConversationQueryKey(sessionId) },
         (currentMessages) =>
           upsertConversationMessage(currentMessages, message),
       );
@@ -2008,6 +2045,7 @@ export function AgentWorkspacePageContainer() {
                 isLoadingMessages={mainPanelData.messages.loading}
                 messagesError={mainPanelData.messages.error}
                 onRetryMessages={mainPanelData.messages.retry}
+                onCreateRun={handleCreateRun}
                 bottomRawEventsLoading={
                   isConsoleWorkspaceRunEventsLoading ||
                   isConsoleWorkspaceRunEventsFetching

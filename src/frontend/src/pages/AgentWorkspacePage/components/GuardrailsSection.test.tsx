@@ -162,7 +162,7 @@ describe("GuardrailsSection", () => {
     );
 
     expect(screen.getByTestId("guardrails-section-empty")).toHaveTextContent(
-      "No guardrail checks or events yet",
+      "No policies configured for this run.",
     );
 
     rerender(

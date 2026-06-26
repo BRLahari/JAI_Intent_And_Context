@@ -1,0 +1,33 @@
+---
+title: Smoke Policy Probe
+slug: /smoke-policy-probe
+---
+
+The **Smoke Policy Probe** component is a deterministic tool component used by Workspace runtime smoke flows that exercise Policies and Guardrails wiring.
+
+It can run directly as a JSON-producing component or build a LangChain structured tool named `smoke_policy_probe` for use behind the Policies component in **Guard** mode.
+
+## Inputs
+
+| Name                        | Type         | Description                                                                                |
+| --------------------------- | ------------ | ------------------------------------------------------------------------------------------ |
+| Probe Input (`probe_input`) | Message text | Optional text to echo in the deterministic smoke probe result. Default: `workspace-smoke`. |
+
+## Outputs and tool behavior
+
+| Path                   | Output                                                                                                                 |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Component JSON output  | A data object with `ok: true`, `component: "smoke_policy_probe"`, the normalized `probe_input`, and the `result` text. |
+| Structured tool output | A string result from the `smoke_policy_probe` tool.                                                                    |
+
+For the default input, the visible result is:
+
+```text
+Smoke Policy Probe OK: workspace-smoke
+```
+
+## Agent Workspace policy smoke behavior
+
+Use this component as an input tool to Policies in **Guard** mode when validating Agent Workspace Guardrails. A passing ToolGuard decision for this tool should appear in the Guardrails inspector tab as a passing policy check with safe metadata such as the tool name and decision id.
+
+Generate-mode Policies nodes are blocked by Workspace runtime preflight. If a smoke flow contains Policies in Generate mode, Workspace fails before build start and records a Trace diagnostic with `reason="workspace_flow_preflight_failed"`. Generate guard artifacts outside Workspace, then run the smoke flow with Policies set to Guard mode.

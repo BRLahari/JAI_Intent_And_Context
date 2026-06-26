@@ -10,6 +10,7 @@ import pytest
 from lfx.components.microsoft._shared.errors import MicrosoftConnectorError, MicrosoftErrorCode
 from lfx.components.microsoft._shared.schemas import ConnectionStatus
 from lfx.components.microsoft.connector_service.connections import (
+    _effective_granted_scopes,
     complete_oauth_callback,
     create_connection,
     get_connection_status,
@@ -70,6 +71,35 @@ def microsoft_connection_env(monkeypatch: pytest.MonkeyPatch):
     reset_repository_factory()
     yield
     reset_repository_factory()
+
+
+def test_effective_granted_scopes_prefers_token_scopes_and_preserves_offline_access() -> None:
+    scopes = _effective_granted_scopes(
+        ["offline_access", "User.Read", "Mail.Read"],
+        ["User.Read", "Mail.Read", "Mail.Read", "Mail.Send", "Calendars.ReadWrite", "Files.ReadWrite.All"],
+    )
+
+    assert scopes == [
+        "User.Read",
+        "Mail.Read",
+        "Mail.Send",
+        "Calendars.ReadWrite",
+        "Files.ReadWrite.All",
+        "offline_access",
+    ]
+
+
+def test_effective_granted_scopes_falls_back_to_requested_scopes_when_token_scopes_are_absent() -> None:
+    assert _effective_granted_scopes(
+        ["offline_access", "User.Read", "Mail.Read", "Mail.Read"],
+        [],
+    ) == ["offline_access", "User.Read", "Mail.Read"]
+
+
+def test_effective_granted_scopes_does_not_preserve_offline_access_without_refresh_token() -> None:
+    assert _effective_granted_scopes(["offline_access", "User.Read"], ["User.Read"], refresh_token_issued=False) == [
+        "User.Read"
+    ]
 
 
 async def test_create_connection_mock_mode_creates_deterministic_active_connection() -> None:
@@ -176,3 +206,65 @@ async def test_complete_oauth_callback_rejects_scope_binding_mismatch_before_tok
 
     assert exc_info.value.code == MicrosoftErrorCode.INVALID_OAUTH_STATE.value
     assert token_exchange_called is False
+
+
+async def test_complete_oauth_callback_syncs_connection_granted_scopes_from_token_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LANGFLOW_MICROSOFT_CONNECTOR_MODE", "live")
+    monkeypatch.setenv("LANGFLOW_MICROSOFT_CLIENT_ID", "client-id")
+    monkeypatch.setenv("LANGFLOW_MICROSOFT_CLIENT_SECRET", "client-secret")
+    monkeypatch.setenv("LANGFLOW_MICROSOFT_TENANT_MODE", "tenant")
+    monkeypatch.setenv("LANGFLOW_MICROSOFT_TENANT_ID", "tenant-id")
+    monkeypatch.setenv("LANGFLOW_MICROSOFT_REDIRECT_URI", "https://example.test/callback")
+    monkeypatch.setenv("LANGFLOW_MICROSOFT_OAUTH_STATE_SECRET", "state-secret")
+    repository = FakeRepository()
+    configure_repository_factory(lambda: repository)  # type: ignore[arg-type]
+    response = await create_connection(
+        {"id": "user-1"},
+        {"service": "graph", "tenant_id": "tenant-id", "requested_scopes": ["offline_access", "User.Read"]},
+    )
+    state = parse_qs(urlparse(response["authorization_url"]).query)["state"][0]
+    token_scopes = [
+        "User.Read",
+        "Mail.Read",
+        "Mail.Send",
+        "Calendars.ReadWrite",
+        "Files.ReadWrite.All",
+        "openid",
+        "profile",
+        "email",
+    ]
+
+    async def fake_exchange_code_for_token(_code: str, _redirect_uri: str | None) -> NormalizedTokenResponse:
+        return NormalizedTokenResponse(
+            access_token="access-token",  # noqa: S106
+            refresh_token="refresh-token",  # noqa: S106
+            expires_in=60,
+            scope=token_scopes,
+            token_type="Bearer",  # noqa: S106
+            access_token_expires_at=datetime.now(UTC) + timedelta(minutes=1),
+        )
+
+    monkeypatch.setattr(
+        "lfx.components.microsoft.connector_service.connections.exchange_code_for_token", fake_exchange_code_for_token
+    )
+
+    async def fake_fetch_signed_in_profile_identity(*_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(
+        "lfx.components.microsoft.connector_service.connections._fetch_signed_in_profile_identity",
+        fake_fetch_signed_in_profile_identity,
+    )
+
+    callback_response = await complete_oauth_callback("code", state)
+
+    token_record = repository.token_records[response["connection_id"]]
+    assert token_record.scope_snapshot == token_scopes
+    connection_scopes = repository.connections[response["connection_id"]].granted_scopes
+    assert connection_scopes != ["offline_access", "User.Read"]
+    assert connection_scopes == [*token_scopes, "offline_access"]
+    assert callback_response["granted_scopes"] == [*token_scopes, "offline_access"]
+    assert "access_token" not in callback_response
+    assert "refresh_token" not in callback_response

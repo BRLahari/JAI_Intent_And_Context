@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ComponentProps } from "react";
+import type { WorkspacePromptSubmitPayload } from "@/features/agent-workspace/contracts/workspaceUiTypes";
 import {
   type WorkspacePromptFileChip,
   WorkspacePromptInput,
@@ -59,11 +60,11 @@ const theme = {
 
 const renderPromptInput = ({
   pendingFiles = [],
-  onSubmitPrompt = jest.fn(() => true),
+  onSubmitPrompt = jest.fn<boolean, [WorkspacePromptSubmitPayload]>(() => true),
   props = {},
 }: {
   pendingFiles?: WorkspacePromptFileChip[];
-  onSubmitPrompt?: jest.Mock;
+  onSubmitPrompt?: jest.Mock<boolean, [WorkspacePromptSubmitPayload]>;
   props?: Partial<ComponentProps<typeof WorkspacePromptInput>>;
 } = {}) =>
   render(
@@ -172,7 +173,9 @@ describe("WorkspacePromptInput", () => {
   });
 
   it("submits on Enter but not Shift+Enter or composing Enter", async () => {
-    const onSubmitPrompt = jest.fn(() => true);
+    const onSubmitPrompt = jest.fn<boolean, [WorkspacePromptSubmitPayload]>(
+      () => true,
+    );
     renderPromptInput({ onSubmitPrompt });
 
     const textarea = screen.getByTestId("workspace-prompt-input");
@@ -209,7 +212,9 @@ describe("WorkspacePromptInput", () => {
   });
 
   it("sends runtime files from filePath/id but never attachmentId, and keeps display fileRefs", async () => {
-    const onSubmitPrompt = jest.fn(() => true);
+    const onSubmitPrompt = jest.fn<boolean, [WorkspacePromptSubmitPayload]>(
+      () => true,
+    );
     renderPromptInput({
       onSubmitPrompt,
       pendingFiles: [
@@ -303,7 +308,9 @@ describe("WorkspacePromptInput", () => {
   });
 
   it("keeps send enabled and omits AI rename payload without an available model", async () => {
-    const onSubmitPrompt = jest.fn(() => true);
+    const onSubmitPrompt = jest.fn<boolean, [WorkspacePromptSubmitPayload]>(
+      () => true,
+    );
     mockUseGetEnabledModels.mockReturnValue({
       data: { enabled_models: { OpenAI: { "gpt-4.1": false } } },
       error: null,
@@ -384,7 +391,9 @@ describe("WorkspacePromptInput", () => {
   });
 
   it("keeps selected AI rename availability after the tools menu closes before sending", async () => {
-    const onSubmitPrompt = jest.fn(() => true);
+    const onSubmitPrompt = jest.fn<boolean, [WorkspacePromptSubmitPayload]>(
+      () => true,
+    );
     renderPromptInput({ onSubmitPrompt });
 
     fireEvent.click(screen.getByTestId("workspace-composer-tools-button"));
@@ -423,7 +432,9 @@ describe("WorkspacePromptInput", () => {
   });
 
   it("includes AI rename payload when enabled and an available model is selected", async () => {
-    const onSubmitPrompt = jest.fn(() => true);
+    const onSubmitPrompt = jest.fn<boolean, [WorkspacePromptSubmitPayload]>(
+      () => true,
+    );
     renderPromptInput({ onSubmitPrompt });
 
     fireEvent.click(screen.getByTestId("workspace-composer-tools-button"));
@@ -446,7 +457,9 @@ describe("WorkspacePromptInput", () => {
   });
 
   it("shows an unavailable selected model warning and omits AI rename payload", async () => {
-    const onSubmitPrompt = jest.fn(() => true);
+    const onSubmitPrompt = jest.fn<boolean, [WorkspacePromptSubmitPayload]>(
+      () => true,
+    );
     renderPromptInput({
       onSubmitPrompt,
       props: {
@@ -477,7 +490,9 @@ describe("WorkspacePromptInput", () => {
   });
 
   it("omits AI rename payload when disabled", async () => {
-    const onSubmitPrompt = jest.fn(() => true);
+    const onSubmitPrompt = jest.fn<boolean, [WorkspacePromptSubmitPayload]>(
+      () => true,
+    );
     renderPromptInput({ onSubmitPrompt });
 
     fireEvent.click(screen.getByTestId("workspace-prompt-send"));

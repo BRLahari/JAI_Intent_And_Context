@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 
 import orjson
 import pytest
+from lfx.graph.flow_builder.builder import load_local_registry
 from lfx.interface.components import (
     _get_cache_path,
     _parse_dev_mode,
@@ -13,6 +14,8 @@ from lfx.interface.components import (
     _save_generated_index,
     import_langflow_components,
 )
+
+COMPONENT_INDEX_PATH = Path(__file__).parents[2] / "src" / "lfx" / "_assets" / "component_index.json"
 
 
 class TestParseDevMode:
@@ -276,6 +279,40 @@ class TestReadComponentIndex:
 
         assert result is not None
         assert result["version"] == "0.1.12"
+
+
+class TestBundledComponentIndex:
+    """Tests for the checked-in component index artifact."""
+
+    def test_bundled_component_index_integrity_hash_matches(self):
+        """The bundled index hash must match the payload used by startup integrity checks."""
+        index = orjson.loads(COMPONENT_INDEX_PATH.read_bytes())
+        payload = dict(index)
+        expected_sha = payload.pop("sha256", None)
+
+        assert expected_sha
+        assert hashlib.sha256(orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)).hexdigest() == expected_sha
+
+    def test_bundled_component_index_contains_smoke_probe_components(self):
+        """Smoke probe components must be discoverable from the generated index."""
+        index = orjson.loads(COMPONENT_INDEX_PATH.read_bytes())
+        entries = dict(index["entries"])
+
+        assert "workspace_memory_probe" not in entries.get("workspace", {})
+
+        smoke_policy_probe = entries["tools"]["smoke_policy_probe"]
+        assert smoke_policy_probe["display_name"] == "Smoke Policy Probe"
+        assert smoke_policy_probe["metadata"]["module"] == "lfx.components.tools.smoke_policy_probe.SmokePolicyProbe"
+
+    def test_bundled_component_index_exposes_canonical_probe_targets(self):
+        """Migration targets for smoke probes must resolve through the local registry."""
+        registry = load_local_registry()
+
+        assert "ext:workspace:WorkspaceMemoryProbe@official" not in registry
+
+        policy_probe = registry["ext:tools:SmokePolicyProbe@official"]
+        assert policy_probe["display_name"] == "Smoke Policy Probe"
+        assert policy_probe["metadata"]["module"] == "lfx.components.tools.smoke_policy_probe.SmokePolicyProbe"
 
 
 class TestCachePath:

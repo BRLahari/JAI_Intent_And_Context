@@ -13,6 +13,8 @@ from lfx.schema.content_types import TextContent, ToolContent
 from lfx.schema.log import OnTokenFunctionType, SendMessageFunctionType
 from lfx.schema.message import Message
 
+MAX_PROMOTED_TOOL_OUTPUT_LENGTH = 10_000
+
 
 class ExceptionWithMessageError(Exception):
     def __init__(self, agent_message: Message, message: str):
@@ -181,6 +183,137 @@ def _extract_output_text_from_content_blocks(content_blocks: list[ContentBlock] 
             if isinstance(text, str) and text.strip():
                 return text
     return ""
+
+
+def _is_safe_promoted_tool_text(text: str) -> bool:
+    """Return whether text is safe to promote from a tool result into assistant text.
+
+    Tool result promotion is intentionally conservative: only already-textual values from
+    known text fields are eligible, and obvious secrets/prompts/reasoning/raw payloads are
+    rejected instead of being surfaced as normal assistant output.
+    """
+    normalized = text.strip()
+    if not normalized:
+        return False
+    lowered = normalized.lower()
+    unsafe_markers = (
+        "api_key",
+        "apikey",
+        "access_token",
+        "auth_token",
+        "bearer ",
+        "chain-of-thought",
+        "chain of thought",
+        "credentials",
+        "password",
+        "private_key",
+        "prompt:",
+        "reasoning:",
+        "secret",
+        "system prompt",
+        "tool_input",
+        "tool input",
+        "tool_output",
+        "tool output",
+    )
+    if any(marker in lowered for marker in unsafe_markers):
+        return False
+    # Avoid promoting raw SQL as a final assistant answer.
+    return not lowered.startswith(("select ", "insert ", "update ", "delete ", "drop ", "alter ", "create table"))
+
+
+def _trim_promoted_tool_text(text: str) -> str:
+    """Trim promoted tool text to a bounded display-safe length."""
+    return text.strip()[:MAX_PROMOTED_TOOL_OUTPUT_LENGTH].strip()
+
+
+def _extract_tool_output_text(output: Any) -> str:
+    """Extract safe display text from known textual tool-output shapes.
+
+    This deliberately does not stringify arbitrary mappings/sequences wholesale. Only
+    strings and known text-like keys are considered, preventing raw payload promotion.
+    """
+    if isinstance(output, str):
+        return _trim_promoted_tool_text(output) if _is_safe_promoted_tool_text(output) else ""
+
+    if isinstance(output, list):
+        text_parts: list[str] = []
+        for item in output:
+            item_text = _extract_tool_output_text(item)
+            if item_text:
+                text_parts.append(item_text)
+        combined = "\n".join(text_parts)
+        return _trim_promoted_tool_text(combined) if _is_safe_promoted_tool_text(combined) else ""
+
+    if isinstance(output, dict):
+        # Structured error result shape: {"ok": false, "error": {"message": "..."}}
+        if output.get("ok") is False and isinstance(output.get("error"), dict):
+            error_message = output["error"].get("message")
+            return _extract_tool_output_text(error_message)
+        if isinstance(output.get("error"), dict):
+            error_message = output["error"].get("message")
+            return _extract_tool_output_text(error_message)
+
+        for key in ("text", "content", "message", "output", "result"):
+            if key in output:
+                return _extract_tool_output_text(output.get(key))
+
+    return ""
+
+
+def _extract_tool_output_text_from_content_blocks(content_blocks: list[ContentBlock] | None) -> str:
+    """Best-effort final answer extraction from safe ToolContent output text."""
+    if not content_blocks:
+        return ""
+    for block in reversed(content_blocks):
+        contents = getattr(block, "contents", None)
+        if not isinstance(contents, list):
+            continue
+        for content in reversed(contents):
+            if not isinstance(content, ToolContent):
+                continue
+            output_text = _extract_tool_output_text(getattr(content, "output", None))
+            if output_text:
+                return output_text
+    return ""
+
+
+def _has_matching_output_text_content(content_blocks: list[ContentBlock] | None, text: str) -> bool:
+    if not content_blocks:
+        return False
+    for block in content_blocks:
+        contents = getattr(block, "contents", None)
+        if not isinstance(contents, list):
+            continue
+        for content in contents:
+            header = getattr(content, "header", None)
+            title = header.get("title") if isinstance(header, dict) else None
+            if (
+                isinstance(title, str)
+                and title.strip().lower() == "output"
+                and getattr(content, "type", None) == "text"
+                and getattr(content, "text", None) == text
+            ):
+                return True
+    return False
+
+
+def _ensure_output_text_content(agent_message: Message, text: str, start_time: float) -> None:
+    """Ensure a normal Output text block exists for promoted tool output."""
+    if not text:
+        return
+    if not agent_message.content_blocks:
+        agent_message.content_blocks = [ContentBlock(title="Agent Steps", contents=[])]
+    if _has_matching_output_text_content(agent_message.content_blocks, text):
+        return
+    agent_message.content_blocks[0].contents.append(
+        TextContent(
+            type="text",
+            text=text,
+            duration=_calculate_duration(start_time),
+            header={"title": "Output", "icon": "MessageSquare"},
+        )
+    )
 
 
 async def handle_on_chain_end(
@@ -467,6 +600,11 @@ async def process_agent_events(
         agent_message.properties.state = "complete"
         if not agent_message.text:
             agent_message.text = _extract_output_text_from_content_blocks(agent_message.content_blocks)
+        if not agent_message.text:
+            tool_output_text = _extract_tool_output_text_from_content_blocks(agent_message.content_blocks)
+            if tool_output_text:
+                agent_message.text = tool_output_text
+                _ensure_output_text_content(agent_message, tool_output_text, start_time)
         # Final DB update with the complete message (skip_db_update=False by default)
         agent_message = await send_message_callback(message=agent_message)
     except Exception as e:

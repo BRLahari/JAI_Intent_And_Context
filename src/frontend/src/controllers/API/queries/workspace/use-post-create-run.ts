@@ -29,6 +29,8 @@ export interface WorkspaceCreateRunResponse {
   title: string;
   createdAt?: string;
   updatedAt?: string;
+  runDisplayId?: string;
+  displayId?: string;
 }
 
 export const usePostCreateWorkspaceRun: useMutationFunctionType<

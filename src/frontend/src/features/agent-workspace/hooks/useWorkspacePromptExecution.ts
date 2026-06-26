@@ -20,6 +20,25 @@ import { normalizeConversationFiles } from "@/features/conversation/utils/normal
 
 type MaybePromise<T> = T | Promise<T>;
 
+const getWorkspaceStreamErrorMessage = (error: unknown) => {
+  const errorRecord =
+    typeof error === "object" && error !== null
+      ? (error as { message?: string; status?: number; reason?: string })
+      : undefined;
+
+  if (
+    errorRecord?.status === 409 &&
+    errorRecord.reason === "workspace_run_active"
+  ) {
+    return (
+      errorRecord.message ||
+      "This run is still running. Stop it or start a new run."
+    );
+  }
+
+  return error instanceof Error ? error.message : "Try again.";
+};
+
 type WorkspacePromptExecutionOptions = {
   sourceFlowId?: string;
   selectedSession?: WorkspaceSidebarSessionItem;
@@ -205,14 +224,6 @@ export const useWorkspacePromptExecution = ({
       try {
         if (selectedSession.runId) {
           const signal = getSignal();
-          appendOptimisticUserMessage(
-            selectedConversationVirtualFlowId ??
-              selectedConversationSessionId ??
-              selectedSession.id,
-            selectedConversationSessionId ?? selectedSession.id,
-            selectedSession.runId,
-            payload,
-          );
           try {
             await streamPromptForRun(selectedSession.runId, payload, signal);
             onSelectSessionRun(selectedSession.id, selectedSession.runId);
@@ -226,9 +237,10 @@ export const useWorkspacePromptExecution = ({
             if (isIntentionalStop(error)) {
               await handlePromptStreamAbort(selectedSession.runId);
             } else {
+              await onRefreshAbortedRunData(selectedSession.runId);
               onError({
                 title: "Unable to send workspace message",
-                list: [error instanceof Error ? error.message : "Try again."],
+                list: [getWorkspaceStreamErrorMessage(error)],
               });
             }
             return false;
@@ -281,12 +293,6 @@ export const useWorkspacePromptExecution = ({
             run: response,
           });
           onSelectSessionRun(canonicalSessionId, response.id);
-          appendOptimisticUserMessage(
-            selectedConversationVirtualFlowId ?? canonicalSessionId,
-            canonicalSessionId,
-            response.id,
-            payload,
-          );
 
           try {
             await streamPromptForRun(response.id, payload, getSignal());
@@ -300,7 +306,7 @@ export const useWorkspacePromptExecution = ({
             } else {
               onError({
                 title: "Unable to send workspace message",
-                list: [error instanceof Error ? error.message : "Try again."],
+                list: [getWorkspaceStreamErrorMessage(error)],
               });
             }
             return false;
@@ -313,7 +319,7 @@ export const useWorkspacePromptExecution = ({
             onSelectSessionRun(selectedSession.id, undefined);
             onError({
               title: "Unable to start workspace run",
-              list: [error instanceof Error ? error.message : "Try again."],
+              list: [getWorkspaceStreamErrorMessage(error)],
             });
           }
           return false;

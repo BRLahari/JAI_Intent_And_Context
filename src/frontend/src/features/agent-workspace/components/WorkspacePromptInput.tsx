@@ -1046,6 +1046,11 @@ export function WorkspacePromptInput({
         >
           <textarea
             aria-label="Continue run prompt"
+            aria-describedby={
+              isSendDisabled && isUploadInFlight
+                ? "workspace-send-disabled-help"
+                : undefined
+            }
             data-testid="workspace-prompt-input"
             className="min-h-[52px] w-full min-w-0 flex-1 resize-none bg-transparent text-sm leading-[1.35] outline-none"
             style={{ color: theme.textPrimary }}
@@ -1070,6 +1075,16 @@ export function WorkspacePromptInput({
           {!resolvedRunId ? (
             <span id="workspace-attach-help" className="sr-only">
               {attachUnavailableTitle}
+            </span>
+          ) : null}
+          {isSendDisabled && isUploadInFlight ? (
+            <span
+              id="workspace-send-disabled-help"
+              className="sr-only"
+              data-testid="workspace-send-disabled-reason"
+            >
+              Attachments are still uploading. Wait for uploads to finish before
+              sending.
             </span>
           ) : null}
           <WorkspaceAttachmentTray
@@ -1121,6 +1136,11 @@ export function WorkspacePromptInput({
               ) : null}
               <button
                 className="rounded px-3 py-1.5 text-[12px] disabled:cursor-not-allowed disabled:opacity-60"
+                aria-describedby={
+                  isSendDisabled && isUploadInFlight
+                    ? "workspace-send-disabled-help"
+                    : undefined
+                }
                 data-testid="workspace-prompt-send"
                 disabled={isSendDisabled}
                 style={{ backgroundColor: theme.primary, color: theme.surface }}

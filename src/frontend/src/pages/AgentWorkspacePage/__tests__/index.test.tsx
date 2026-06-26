@@ -7,9 +7,17 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { WorkspaceRunMessageRead } from "@/controllers/API/queries/workspace/use-get-run-messages";
 import type { WorkspaceRunMessageResponse } from "@/controllers/API/queries/workspace/use-post-run-message";
 import type { ConversationMessage } from "@/features/conversation/contracts/conversationTypes";
+
+type WorkspaceTestMessage = Omit<
+  WorkspaceRunMessageRead,
+  "files" | "properties" | "sessionMetadata"
+> &
+  ConversationMessage;
+
 import { TEST_SNOWFLAKE_TOOL_CARD } from "../__fixtures__/diagnosticFixtures";
 import AgentWorkspacePage from "../index";
 
@@ -595,12 +603,13 @@ const getDefaultWorkspaceRunDetailOverrides = (runId: string) => {
 };
 
 const buildWorkspaceRunMessage = (
-  overrides: Partial<WorkspaceRunMessageRead> = {},
-): WorkspaceRunMessageRead => ({
+  overrides: Partial<WorkspaceTestMessage> = {},
+): WorkspaceTestMessage => ({
   id: "message-1",
   sessionId: "default-session",
   timestamp: "2026-01-03T12:03:00Z",
   actor: "user",
+  role: "user",
   sender: "User",
   senderName: "User",
   text: "Message from messages hook",
@@ -2957,6 +2966,133 @@ describe("AgentWorkspacePage", () => {
         { queryKey: ["useGetWorkspaceRunMessages", expect.any(String)] },
         expect.any(Function),
       );
+    },
+  );
+
+  it.each([
+    [
+      "guardrail.check.updated",
+      "Guardrail diagnostic text must stay out of conversation",
+      [
+        "useGetWorkspaceRunGuardrails",
+        "useGetWorkspaceRunDetail",
+        "useGetWorkspaceRunTopBar",
+      ],
+    ],
+    [
+      "evidence.source.created",
+      "Evidence diagnostic text must stay out of conversation",
+      ["useGetWorkspaceRunEvidence", "useGetWorkspaceRunDetail"],
+    ],
+    [
+      "memory.entry.created",
+      "Memory diagnostic text must stay out of conversation",
+      [
+        "useGetWorkspaceRunMemory",
+        "useGetWorkspaceRunDetail",
+        "useGetWorkspaceRunEvents",
+      ],
+    ],
+  ])(
+    "keeps %s secondary by invalidating inspector data without appending assistant messages",
+    async (eventType, diagnosticText, queryKeyNames) => {
+      let messageQueryData = {
+        items: [
+          buildWorkspaceRunMessage({
+            id: "persisted-visible-assistant-message",
+            text: "Persisted assistant text stays visible",
+            sender: "assistant",
+            senderName: "api_detail_agent",
+            actor: "assistant",
+          }),
+        ] as WorkspaceRunMessageRead[],
+        nextCursor: null,
+      };
+      mockUseGetWorkspaceRunMessages.mockImplementation(
+        (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+          data:
+            params.runId === "run-created-1" && options?.enabled !== false
+              ? messageQueryData
+              : undefined,
+          isLoading: false,
+          error: null,
+          refetch: mockRefetchWorkspaceRunMessages,
+        }),
+      );
+      mockQueryClient.setQueriesData.mockImplementation((filters, updater) => {
+        const conversationUpdate = applyMockConversationQueryUpdate(
+          filters,
+          updater,
+        );
+        if (conversationUpdate.handled) return conversationUpdate.value;
+        messageQueryData = updater(messageQueryData) ?? messageQueryData;
+        return messageQueryData;
+      });
+
+      setMockConversationMessages([
+        buildWorkspaceRunMessage({
+          id: "persisted-visible-assistant-message",
+          sessionId: "default-session",
+          text: "Persisted assistant text stays visible",
+          sender: "assistant",
+          senderName: "api_detail_agent",
+          actor: "assistant",
+        }) as ConversationMessage,
+      ]);
+
+      const view = render(<AgentWorkspacePage />);
+
+      const mainPanel = await bindDefaultSessionToWorkspaceRun();
+      const source = await getActiveMockEventSource();
+      expectMainConversationPrimary(mainPanel);
+      expect(
+        await screen.findByText("Persisted assistant text stays visible"),
+      ).toBeInTheDocument();
+
+      clearWorkspaceStreamRefetchMocks();
+      await emitWorkspaceStreamEvent(source, eventType, {
+        runId: "run-created-1",
+        payload: {
+          message: diagnosticText,
+          text: diagnosticText,
+          actor: "assistant",
+          sender: "assistant",
+        },
+        traceEvent: {
+          id: `trace-${eventType}`,
+          level: "info",
+          message: diagnosticText,
+        },
+        guardrailCheck: {
+          id: "guardrail-secondary-check",
+          name: diagnosticText,
+          status: "pass",
+        },
+        evidenceSource: {
+          id: "evidence-secondary-source",
+          name: diagnosticText,
+          sourceType: "table",
+        },
+        memoryEntry: {
+          id: "memory-secondary-entry",
+          scope: "run",
+          operation: "store",
+          key: "secondary_memory",
+          value: diagnosticText,
+        },
+      });
+      view.rerender(<AgentWorkspacePage />);
+
+      expectWorkspaceStreamInvalidations(queryKeyNames);
+      expect(mockRefetchWorkspaceRunMessages).not.toHaveBeenCalled();
+      expectMainConversationPrimary(mainPanel);
+      expect(
+        screen.getByText("Persisted assistant text stays visible"),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(diagnosticText)).not.toBeInTheDocument();
+      expect(messageQueryData.items.map((message) => message.text)).toEqual([
+        "Persisted assistant text stays visible",
+      ]);
     },
   );
 
@@ -8988,19 +9124,21 @@ describe("AgentWorkspacePage", () => {
       title: "Renamed local session",
     });
 
+    const user = userEvent.setup();
     render(<AgentWorkspacePage />);
 
     await findSessionButton("Default Session");
-    fireEvent.click(screen.getByRole("button", { name: "Create new run" }));
+    await user.click(screen.getByRole("button", { name: "Create new run" }));
     await findSessionButton("New run");
-    fireEvent.click(
+    await user.click(
       screen.getByRole("button", { name: /Rename session New run/ }),
     );
-    await screen.findByTestId("workspace-session-rename-input");
-    fireEvent.change(screen.getByRole("textbox", { name: /Session title/i }), {
-      target: { value: "Renamed local session" },
-    });
-    fireEvent.click(
+    const renameInput = await screen.findByTestId(
+      "workspace-session-rename-input",
+    );
+    await user.clear(renameInput);
+    await user.type(renameInput, "Renamed local session");
+    await user.click(
       await screen.findByRole("button", { name: /Save session New run/i }),
     );
 
@@ -9597,11 +9735,26 @@ describe("AgentWorkspacePage", () => {
           buildSharedSession("persisted-1", "Persisted shared session", {
             runId: "run-persisted-1",
             isLocalShell: false,
+            status: "RUNNING",
           }),
         ],
         nextCursor: null,
       },
     });
+    mockUseGetWorkspaceRunDetail.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId === "run-persisted-1" && options?.enabled !== false
+            ? buildWorkspaceRunDetail({
+                id: "run-persisted-1",
+                status: "RUNNING",
+                display: { statusText: "RUNNING" },
+              })
+            : undefined,
+        isLoading: false,
+        refetch: mockRefetchWorkspaceRunDetail,
+      }),
+    );
 
     render(<AgentWorkspacePage />);
 
@@ -10701,11 +10854,26 @@ describe("AgentWorkspacePage", () => {
           buildSharedSession("persisted-1", "Persisted shared session", {
             runId: "run-persisted-1",
             isLocalShell: false,
+            status: "RUNNING",
           }),
         ],
         nextCursor: null,
       },
     });
+    mockUseGetWorkspaceRunDetail.mockImplementation(
+      (params: { runId?: string }, options?: { enabled?: boolean }) => ({
+        data:
+          params.runId === "run-persisted-1" && options?.enabled !== false
+            ? buildWorkspaceRunDetail({
+                id: "run-persisted-1",
+                status: "RUNNING",
+                display: { statusText: "RUNNING" },
+              })
+            : undefined,
+        isLoading: false,
+        refetch: mockRefetchWorkspaceRunDetail,
+      }),
+    );
 
     render(<AgentWorkspacePage />);
 
@@ -10777,20 +10945,22 @@ describe("AgentWorkspacePage", () => {
   });
 
   it("renames a non-default local session and updates the workspace UI", async () => {
+    const user = userEvent.setup();
     render(<AgentWorkspacePage />);
 
     await findSessionButton("Default Session");
-    fireEvent.click(screen.getByRole("button", { name: "Create new run" }));
+    await user.click(screen.getByRole("button", { name: "Create new run" }));
 
     await findSessionButton("New run");
-    fireEvent.click(
+    await user.click(
       screen.getByRole("button", { name: /Rename session New run/ }),
     );
-    await screen.findByTestId("workspace-session-rename-input");
-    fireEvent.change(screen.getByRole("textbox", { name: /Session title/i }), {
-      target: { value: "Renamed workspace run" },
-    });
-    fireEvent.click(
+    const renameInput = await screen.findByTestId(
+      "workspace-session-rename-input",
+    );
+    await user.clear(renameInput);
+    await user.type(renameInput, "Renamed workspace run");
+    await user.click(
       await screen.findByRole("button", { name: /Save session New run/i }),
     );
 
@@ -10804,21 +10974,22 @@ describe("AgentWorkspacePage", () => {
   });
 
   it("saves a typed New run rename as exactly the new title", async () => {
+    const user = userEvent.setup();
     render(<AgentWorkspacePage />);
 
     await findSessionButton("Default Session");
-    fireEvent.click(screen.getByRole("button", { name: "Create new run" }));
+    await user.click(screen.getByRole("button", { name: "Create new run" }));
 
     await findSessionButton("New run");
-    fireEvent.click(
+    await user.click(
       screen.getByRole("button", { name: /Rename session New run/ }),
     );
 
-    const input = screen.getByTestId(
+    const input = (await screen.findByTestId(
       "workspace-session-rename-input",
-    ) as HTMLInputElement;
-    fireEvent.input(input, { target: { value: "Quarterly diligence" } });
-    fireEvent.keyDown(input, { key: "Enter" });
+    )) as HTMLInputElement;
+    await user.clear(input);
+    await user.type(input, "Quarterly diligence{Enter}");
 
     expect(
       await screen.findByRole("heading", { name: "Quarterly diligence" }),

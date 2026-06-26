@@ -10,6 +10,8 @@ export interface WorkspaceSessionListItem {
   title: string;
   hasMessages: boolean;
   runId?: string | null;
+  runDisplayId?: string | null;
+  displayId?: string | null;
   status?: WorkspaceRunStatus | null;
   agentName: string;
   updatedAt?: string | null;
