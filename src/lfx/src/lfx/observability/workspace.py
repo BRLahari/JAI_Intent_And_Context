@@ -492,5 +492,11 @@ def emit_evidence_source_nowait(
         freshness=freshness,
         metadata=metadata,
     )
-    asyncio.run_coroutine_threadsafe(_record_evidence_source_observation(context, recorder, observation), loop)
+    future = asyncio.run_coroutine_threadsafe(_record_evidence_source_observation(context, recorder, observation), loop)
+    try:
+        future.result(timeout=0.25)
+    except TimeoutError:
+        logger.debug("Workspace evidence source observation still pending after synchronous wait")
+    except Exception:
+        logger.exception("Failed to record workspace evidence source observation")
     return True
