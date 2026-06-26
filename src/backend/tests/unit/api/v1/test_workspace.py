@@ -5225,6 +5225,55 @@ async def test_workspace_build_queue_sentinel_without_visible_output_fails_cance
     )
 
 
+async def test_workspace_build_queue_sentinel_after_success_fallback_still_fails_cancelled(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+    current_user: User,
+) -> None:
+    user_message = MessageTable(
+        text="Run policy-only smoke validation before sentinel",
+        sender="User",
+        sender_name="User",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+        session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
+    )
+    await _persist(async_session, user_message)
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+    fake_queue_service.set_events(
+        [
+            {
+                "event": "workspace.tool.result",
+                "data": {"message": "SMOKE_POLICY_ALLOWED: access granted", "evidence_scheduled": False},
+            }
+        ]
+    )
+
+    events = [
+        envelope
+        async for envelope in WorkspaceRunService._workspace_envelopes_from_build_queue(
+            session=async_session,
+            run=workspace_run,
+            queue_service=fake_queue_service,
+            job_id="sentinel-after-safe-fallback-job",
+            current_user=current_user,
+            since_message_id_or_timestamp=user_message,
+        )
+    ]
+
+    event_names = [event["event"] for event in events]
+    assert "message.created" in event_names
+    assert "message.completed" in event_names
+    assert event_names[-1] == "run.status.updated"
+    created = next(event for event in events if event["event"] == "message.created")
+    assert "SMOKE_POLICY_ALLOWED" in created["payload"]["text"]
+    assert "Company data used: no." in created["payload"]["text"]
+    await async_session.refresh(workspace_run)
+    assert workspace_run.status == WorkspaceRunStatus.FAILED
+
+
 async def test_reconcile_stale_workspace_run_without_build_started_fails(
     async_session: AsyncSession,
     workspace_run: WorkspaceRun,
@@ -6458,6 +6507,137 @@ async def test_workspace_build_queue_task_exception_fails_after_visible_output(
     assert events[3]["payload"]["summary"] == "build_task_exception"
     await async_session.refresh(workspace_run)
     assert workspace_run.status == WorkspaceRunStatus.FAILED
+
+
+async def test_workspace_build_task_failure_keeps_failed_status_after_success_fallback(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+    current_user: User,
+) -> None:
+    user_message = MessageTable(
+        text="Run policy-only smoke validation",
+        sender="User",
+        sender_name="User",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+        session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
+    )
+    await _persist(async_session, user_message)
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+    fake_queue_service.queue = asyncio.Queue()
+    fake_queue_service.queue.put_nowait(
+        (
+            "tool",
+            (
+                json.dumps(
+                    {
+                        "event": "workspace.tool.result",
+                        "data": {"message": "SMOKE_POLICY_ALLOWED: access granted", "evidence_scheduled": False},
+                    }
+                )
+                + "\n\n"
+            ).encode(),
+            0.0,
+        )
+    )
+
+    async def failed_build_task() -> None:
+        msg = "producer crashed"
+        raise RuntimeError(msg)
+
+    fake_queue_service.event_task = asyncio.create_task(failed_build_task())
+    await asyncio.sleep(0)
+
+    events = [
+        envelope
+        async for envelope in WorkspaceRunService._workspace_envelopes_from_build_queue(
+            session=async_session,
+            run=workspace_run,
+            queue_service=fake_queue_service,
+            job_id="task-exception-safe-fallback-job",
+            current_user=current_user,
+            since_message_id_or_timestamp=user_message,
+        )
+    ]
+
+    event_names = [event["event"] for event in events]
+    assert "message.created" in event_names
+    assert "message.completed" in event_names
+    assert event_names[-1] == "run.status.updated"
+    created = next(event for event in events if event["event"] == "message.created")
+    assert "SMOKE_POLICY_ALLOWED" in created["payload"]["text"]
+    assert "Company data used: no." in created["payload"]["text"]
+    await async_session.refresh(workspace_run)
+    assert workspace_run.status == WorkspaceRunStatus.FAILED
+
+
+async def test_policy_denied_terminal_fallback_replaces_prior_partial_output(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+    current_user: User,
+) -> None:
+    user_message = MessageTable(
+        text="Run denied policy smoke validation",
+        sender="User",
+        sender_name="User",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+        session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
+    )
+    partial_assistant = MessageTable(
+        text="partial streamed output",
+        sender="Machine",
+        sender_name="AI",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+        session_metadata={
+            "workspace_run_id": str(workspace_run.id),
+            "user_id": str(current_user.id),
+            "parent_message_id": str(user_message.id),
+            "workspace_turn_id": str(user_message.id),
+        },
+    )
+    await _persist(async_session, user_message, partial_assistant)
+    state = WorkspaceBuildStreamState(visible_assistant_output_seen=True)
+    WorkspaceRunService._remember_safe_tool_result(
+        state,
+        WorkspaceRunService._extract_safe_workspace_assistant_candidate(
+            {"ok": False, "error": {"message": "SMOKE_POLICY_DENIED: blocked"}}
+        ),
+    )
+
+    envelopes = await WorkspaceRunService._try_synthesize_safe_fallback_before_terminal(
+        async_session,
+        workspace_run,
+        state=state,
+        prompt_text=user_message.text,
+        current_user=current_user,
+        user_message=user_message,
+        since_message_id_or_timestamp=user_message,
+        emitted_message_ids=set(),
+        allowed_outcomes={"policy_denied"},
+    )
+
+    assert [envelope["event"] for envelope in envelopes] == [
+        "trace.event.created",
+        "message.created",
+        "message.completed",
+    ]
+    await async_session.refresh(partial_assistant)
+    assert partial_assistant.text == "SMOKE_POLICY_DENIED: blocked\nCompany data used: no."
+    messages = (await async_session.exec(select(MessageTable))).all()
+    assistant_messages = [
+        message
+        for message in messages
+        if WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) == "assistant"
+    ]
+    assert assistant_messages == [partial_assistant]
 
 
 async def test_workspace_build_queue_idle_timeout_fails_after_build_start(
