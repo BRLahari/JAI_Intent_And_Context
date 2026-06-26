@@ -9141,6 +9141,121 @@ async def test_upsert_workspace_assistant_message_for_turn_updates_existing_with
     assert message.text.endswith("Company data used: yes.")
 
 
+async def test_workspace_assistant_turn_lookup_prefers_unstamped_final_over_strict_fallback(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+    current_user: User,
+) -> None:
+    user_message = MessageTable(
+        text="invoke guarded tool",
+        sender="User",
+        sender_name="User",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+        session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
+    )
+    strict_fallback = MessageTable(
+        text="SMOKE_POLICY_ALLOWED: resource=workspace_observability_customers\nCompany data used: yes.",
+        sender="Machine",
+        sender_name="AI",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        run_id=workspace_run.id,
+        content_blocks=[],
+        category="message",
+        session_metadata={
+            "workspace_run_id": str(workspace_run.id),
+            "user_id": str(current_user.id),
+            "workspace_turn_id": str(user_message.id),
+            "source": "tool_output_fallback",
+        },
+        timestamp=user_message.timestamp + timedelta(seconds=1),
+    )
+    final_message = MessageTable(
+        text="Final assistant answer with richer explanation",
+        sender="Machine",
+        sender_name="AI",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        run_id=workspace_run.id,
+        content_blocks=[],
+        category="message",
+        session_metadata={
+            "workspace_run_id": str(workspace_run.id),
+            "user_id": str(current_user.id),
+            "source": "add_message",
+        },
+        timestamp=user_message.timestamp + timedelta(seconds=2),
+    )
+    workspace_run.completed_at = user_message.timestamp + timedelta(seconds=3)
+    await _persist(async_session, workspace_run, user_message, strict_fallback, final_message)
+
+    message = await WorkspaceRunService.upsert_workspace_assistant_message_for_turn(
+        async_session,
+        current_user,
+        workspace_run,
+        user_message,
+        text="SMOKE_POLICY_ALLOWED: resource=workspace_observability_customers\nCompany data used: yes.",
+        source="tool_output_fallback",
+    )
+
+    assert message.id == final_message.id
+    assert message.text == "Final assistant answer with richer explanation"
+    await async_session.refresh(strict_fallback)
+    assert strict_fallback.session_metadata["workspace_hidden"] is True
+
+
+async def test_policy_denied_fallback_replaces_existing_final_answer(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+    current_user: User,
+) -> None:
+    user_message = MessageTable(
+        text="Run denied policy smoke validation",
+        sender="User",
+        sender_name="User",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+        session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
+    )
+    final_message = MessageTable(
+        text="Visible answer that must be replaced by policy denial",
+        sender="Machine",
+        sender_name="AI",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        run_id=workspace_run.id,
+        content_blocks=[],
+        category="message",
+        session_metadata={
+            "workspace_run_id": str(workspace_run.id),
+            "user_id": str(current_user.id),
+            "parent_message_id": str(user_message.id),
+            "workspace_turn_id": str(user_message.id),
+            "source": "add_message",
+        },
+    )
+    await _persist(async_session, user_message, final_message)
+
+    message = await WorkspaceRunService.upsert_workspace_assistant_message_for_turn(
+        async_session,
+        current_user,
+        workspace_run,
+        user_message,
+        text="SMOKE_POLICY_DENIED: blocked by policy\nCompany data used: no.",
+        source="tool_output_fallback",
+    )
+
+    assert message.id == final_message.id
+    assert message.text == "SMOKE_POLICY_DENIED: blocked by policy\nCompany data used: no."
+    count = (await async_session.exec(select(func.count()).select_from(MessageTable))).one()
+    assert count == 2
+
+
 async def test_tool_output_fallback_upserts_one_suffix_preserving_assistant_message(
     async_session: AsyncSession,
     workspace_run: WorkspaceRun,

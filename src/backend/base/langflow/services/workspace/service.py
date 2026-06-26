@@ -7363,8 +7363,58 @@ class WorkspaceRunService:
         }
 
     @staticmethod
+    def _workspace_assistant_fallback_row_is_eligible(
+        message: MessageTable, *, prompt_text: str | None, candidate_text: str | None = None
+    ) -> bool:
+        text = message.text.strip() if isinstance(message.text, str) else ""
+        if not text:
+            return False
+        category = str(message.category or "message").strip().lower()
+        if category not in {"", "message"}:
+            return False
+        metadata = message.session_metadata or {}
+        if metadata.get("workspace_hidden") is True or metadata.get("workspaceHidden") is True:
+            return False
+        if WorkspaceRunService._is_prompt_echo_text(text, prompt_text):
+            return False
+        if text.startswith(("{", "[")):
+            try:
+                parsed = json.loads(text)
+            except json.JSONDecodeError:
+                parsed = None
+            if isinstance(parsed, (dict, list)):
+                return False
+        if not WorkspaceRunService._safe_workspace_visible_text_can_be_visible(text):
+            return False
+        if candidate_text:
+            marker = candidate_text.strip()
+            if marker and (marker in text or text in marker):
+                return True
+        return True
+
+    @staticmethod
+    def _workspace_message_finality_score(message: MessageTable) -> int:
+        metadata = message.session_metadata if isinstance(message.session_metadata, dict) else {}
+        properties = message.properties if isinstance(message.properties, dict) else {}
+        source = str(metadata.get("source") or properties.get("source_event") or "").lower()
+        text = message.text.strip() if isinstance(message.text, str) else ""
+        score = len(text)
+        if source in {"tool_output_fallback", "token_stream"}:
+            score -= 10000
+        if source in {"add_message", "message_completed", "final_answer"}:
+            score += 10000
+        if WorkspaceRunService._text_contains_safe_workspace_marker(text):
+            score += 1000
+        return score
+
+    @staticmethod
     async def _find_workspace_assistant_message_for_turn(
-        session: AsyncSession, run: WorkspaceRun, user_message: MessageTable
+        session: AsyncSession,
+        run: WorkspaceRun,
+        user_message: MessageTable,
+        *,
+        prompt_text: str | None = None,
+        candidate_text: str | None = None,
     ) -> MessageTable | None:
         stmt = (
             select(MessageTable)
@@ -7373,7 +7423,16 @@ class WorkspaceRunService:
             .where(col(MessageTable.session_metadata)["workspace_run_id"].as_string() == str(run.id))
             .order_by(col(MessageTable.timestamp).desc(), col(MessageTable.id).desc())
         )
-        for message in (await session.exec(stmt)).all():
+        messages = (await session.exec(stmt)).all()
+        strict: list[MessageTable] = []
+        fallback: list[MessageTable] = []
+        end_timestamp = run.completed_at or run.failed_at or datetime.now(timezone.utc)
+        if end_timestamp.tzinfo is None:
+            end_timestamp = end_timestamp.replace(tzinfo=timezone.utc)
+        user_timestamp = user_message.timestamp
+        if user_timestamp is not None and user_timestamp.tzinfo is None:
+            user_timestamp = user_timestamp.replace(tzinfo=timezone.utc)
+        for message in messages:
             if WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) != "assistant":
                 continue
             metadata = message.session_metadata or {}
@@ -7382,8 +7441,60 @@ class WorkspaceRunService:
             if metadata.get("parent_message_id") == str(user_message.id) or metadata.get("workspace_turn_id") == str(
                 user_message.id
             ):
-                return message
-        return None
+                strict.append(message)
+                continue
+            message_timestamp = message.timestamp
+            if message_timestamp is not None and message_timestamp.tzinfo is None:
+                message_timestamp = message_timestamp.replace(tzinfo=timezone.utc)
+            if message_timestamp and user_timestamp and message_timestamp < user_timestamp:
+                continue
+            if message_timestamp and message_timestamp > end_timestamp:
+                continue
+            if WorkspaceRunService._workspace_assistant_fallback_row_is_eligible(
+                message, prompt_text=prompt_text or user_message.text, candidate_text=candidate_text
+            ):
+                fallback.append(message)
+        candidates = [(message, True) for message in strict] + [(message, False) for message in fallback]
+        if not candidates:
+            return None
+        message, _is_strict = max(
+            candidates,
+            key=lambda item: (WorkspaceRunService._workspace_message_finality_score(item[0]), item[1]),
+        )
+        return message
+
+    @staticmethod
+    async def _hide_duplicate_workspace_assistant_messages_for_turn(
+        session: AsyncSession, run: WorkspaceRun, user_message: MessageTable, canonical: MessageTable
+    ) -> None:
+        stmt = (
+            select(MessageTable)
+            .where(MessageTable.flow_id == run.flow_id)
+            .where(MessageTable.session_id == (run.session_id or WorkspaceRunService._make_session_id(run.id)))
+            .where(col(MessageTable.session_metadata)["workspace_run_id"].as_string() == str(run.id))
+        )
+        changed = False
+        for message in (await session.exec(stmt)).all():
+            if message.id == canonical.id:
+                continue
+            if WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) != "assistant":
+                continue
+            metadata = message.session_metadata or {}
+            same_turn = metadata.get("parent_message_id") == str(user_message.id) or metadata.get(
+                "workspace_turn_id"
+            ) == str(user_message.id)
+            if not same_turn and not WorkspaceRunService._workspace_assistant_fallback_row_is_eligible(
+                message, prompt_text=user_message.text
+            ):
+                continue
+            metadata = dict(metadata)
+            metadata["workspace_hidden"] = True
+            metadata["deduped_by_message_id"] = str(canonical.id)
+            message.session_metadata = metadata
+            session.add(message)
+            changed = True
+        if changed:
+            await session.commit()
 
     @staticmethod
     async def upsert_workspace_assistant_message_for_turn(
@@ -7398,15 +7509,30 @@ class WorkspaceRunService:
         complete: bool = True,
     ) -> MessageTable:
         visible_text = text.strip()
-        existing = await WorkspaceRunService._find_workspace_assistant_message_for_turn(session, run, user_message)
-        blocks = content_blocks or [WorkspaceRunService._workspace_output_text_block(visible_text)]
+        existing = await WorkspaceRunService._find_workspace_assistant_message_for_turn(
+            session, run, user_message, prompt_text=user_message.text, candidate_text=visible_text
+        )
+        incoming_candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(visible_text)
+        is_policy_denial_fallback = (
+            incoming_candidate is not None and incoming_candidate.outcome == "policy_denied"
+        ) or "SMOKE_POLICY_DENIED" in visible_text
+        should_preserve_existing_text = (
+            existing is not None
+            and not is_policy_denial_fallback
+            and source in {"tool_output_fallback", "token_stream"}
+            and WorkspaceRunService._workspace_message_finality_score(existing) > len(visible_text)
+        )
+        target_text = (
+            (existing.text or "").strip() if should_preserve_existing_text and existing is not None else visible_text
+        )
+        blocks = content_blocks or [WorkspaceRunService._workspace_output_text_block(target_text)]
         if not any(
             isinstance(block, dict)
             and str(block.get("title") or "").strip().lower() == "output"
             and isinstance(block.get("contents"), list)
             for block in blocks
         ):
-            blocks = [*blocks, WorkspaceRunService._workspace_output_text_block(visible_text)]
+            blocks = [*blocks, WorkspaceRunService._workspace_output_text_block(target_text)]
         metadata = {
             **(
                 existing.session_metadata
@@ -7433,7 +7559,7 @@ class WorkspaceRunService:
                 session_id=run.session_id or WorkspaceRunService._make_session_id(run.id),
                 sender="Machine",
                 sender_name="AI",
-                text=visible_text,
+                text=target_text,
                 files=[],
                 error=False,
                 edit=False,
@@ -7446,7 +7572,7 @@ class WorkspaceRunService:
             message = existing
             message.sender = message.sender or "Machine"
             message.sender_name = message.sender_name or "AI"
-            message.text = visible_text
+            message.text = target_text
             message.category = "message"
             message.content_blocks = blocks
             message.properties = properties
@@ -7455,6 +7581,9 @@ class WorkspaceRunService:
         session.add(message)
         await session.commit()
         await session.refresh(message)
+        await WorkspaceRunService._hide_duplicate_workspace_assistant_messages_for_turn(
+            session, run, user_message, message
+        )
         return message
 
     @staticmethod
@@ -7503,6 +7632,9 @@ class WorkspaceRunService:
         session.add(message)
         await session.commit()
         await session.refresh(message)
+        await WorkspaceRunService._hide_duplicate_workspace_assistant_messages_for_turn(
+            session, run, user_message, message
+        )
         return message
 
     @staticmethod
