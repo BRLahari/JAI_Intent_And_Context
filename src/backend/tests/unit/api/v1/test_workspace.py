@@ -5226,7 +5226,7 @@ async def test_workspace_build_queue_sentinel_without_visible_output_fails_cance
     )
 
 
-async def test_workspace_build_queue_sentinel_after_success_fallback_still_fails_cancelled(
+async def test_workspace_build_queue_sentinel_after_success_fallback_fails_cancelled(
     async_session: AsyncSession,
     workspace_run: WorkspaceRun,
     current_user: User,
@@ -6510,7 +6510,7 @@ async def test_workspace_build_queue_task_exception_fails_after_visible_output(
     assert workspace_run.status == WorkspaceRunStatus.FAILED
 
 
-async def test_workspace_build_task_failure_keeps_failed_status_after_success_fallback(
+async def test_workspace_build_task_failure_fails_after_success_fallback(
     async_session: AsyncSession,
     workspace_run: WorkspaceRun,
     current_user: User,
@@ -6780,6 +6780,168 @@ async def test_workspace_build_queue_done_clean_without_terminal_event_fails(
         "run.status.updated",
     ]
     assert events[2]["payload"]["reason"] == "build_task_completed_without_terminal_event"
+    await async_session.refresh(workspace_run)
+    assert workspace_run.status == WorkspaceRunStatus.FAILED
+
+
+async def test_workspace_build_queue_done_after_completed_add_message_completes_run(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+    fake_queue_service.queue = asyncio.Queue()
+    fake_queue_service.queue.put_nowait(
+        (
+            "add_message",
+            (
+                json.dumps(
+                    {
+                        "event": "add_message",
+                        "data": {"data": {"result": "Completed assistant answer"}, "properties": {"state": "complete"}},
+                    }
+                )
+                + "\n\n"
+            ).encode(),
+            0.0,
+        )
+    )
+
+    async def completed_build_task() -> None:
+        return None
+
+    fake_queue_service.event_task = asyncio.create_task(completed_build_task())
+    await asyncio.sleep(0)
+
+    events = [
+        envelope
+        async for envelope in WorkspaceRunService._workspace_envelopes_from_build_queue(
+            session=async_session,
+            run=workspace_run,
+            queue_service=fake_queue_service,
+            job_id="clean-completed-add-message-job",
+        )
+    ]
+
+    assert [event["event"] for event in events] == [
+        "trace.event.created",
+        "message.created",
+        "message.completed",
+        "run.status.updated",
+    ]
+    assert events[-1]["payload"]["payload"]["status"] == "COMPLETED"
+    await async_session.refresh(workspace_run)
+    assert workspace_run.status == WorkspaceRunStatus.COMPLETED
+
+
+async def test_workspace_build_queue_done_after_completed_add_message_checks_failed_graph_job(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    graph_run_id = uuid4()
+    await _persist(async_session, Job(job_id=graph_run_id, flow_id=workspace_run.flow_id, status=JobStatus.FAILED))
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+    fake_queue_service.queue = asyncio.Queue()
+    fake_queue_service.queue.put_nowait(
+        (
+            "add_message",
+            (
+                json.dumps(
+                    {
+                        "event": "add_message",
+                        "data": {
+                            "data": {"result": "Completed assistant answer before graph failure"},
+                            "properties": {"state": "complete", "graphRunId": str(graph_run_id)},
+                        },
+                    }
+                )
+                + "\n\n"
+            ).encode(),
+            0.0,
+        )
+    )
+
+    async def completed_build_task() -> None:
+        return None
+
+    fake_queue_service.event_task = asyncio.create_task(completed_build_task())
+    await asyncio.sleep(0)
+
+    events = [
+        envelope
+        async for envelope in WorkspaceRunService._workspace_envelopes_from_build_queue(
+            session=async_session,
+            run=workspace_run,
+            queue_service=fake_queue_service,
+            job_id="clean-completed-add-message-failed-graph-job",
+        )
+    ]
+
+    assert [event["event"] for event in events] == [
+        "trace.event.created",
+        "message.created",
+        "message.completed",
+        "workspace.error",
+        "trace.event.created",
+        "run.status.updated",
+    ]
+    assert events[4]["payload"]["payload"].get("raw_event", {}).get("reason") == "build_job_failed"
+    await async_session.refresh(workspace_run)
+    assert workspace_run.status == WorkspaceRunStatus.FAILED
+
+
+async def test_workspace_build_queue_sentinel_after_completed_add_message_checks_failed_graph_job(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    graph_run_id = uuid4()
+    await _persist(async_session, Job(job_id=graph_run_id, flow_id=workspace_run.flow_id, status=JobStatus.FAILED))
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+    fake_queue_service.queue = asyncio.Queue()
+    fake_queue_service.queue.put_nowait(
+        (
+            "add_message",
+            (
+                json.dumps(
+                    {
+                        "event": "add_message",
+                        "data": {
+                            "data": {"result": "Completed assistant answer before sentinel graph failure"},
+                            "properties": {"state": "complete", "graphRunId": str(graph_run_id)},
+                        },
+                    }
+                )
+                + "\n\n"
+            ).encode(),
+            0.0,
+        )
+    )
+    fake_queue_service.queue.put_nowait((None, None, 0.0))
+
+    async def completed_build_task() -> None:
+        return None
+
+    fake_queue_service.event_task = asyncio.create_task(completed_build_task())
+    await asyncio.sleep(0)
+
+    events = [
+        envelope
+        async for envelope in WorkspaceRunService._workspace_envelopes_from_build_queue(
+            session=async_session,
+            run=workspace_run,
+            queue_service=fake_queue_service,
+            job_id="sentinel-completed-add-message-failed-graph-job",
+        )
+    ]
+
+    assert [event["event"] for event in events] == [
+        "trace.event.created",
+        "message.created",
+        "message.completed",
+        "workspace.error",
+        "trace.event.created",
+        "run.status.updated",
+    ]
+    assert events[4]["payload"]["payload"].get("raw_event", {}).get("reason") == "build_job_failed"
     await async_session.refresh(workspace_run)
     assert workspace_run.status == WorkspaceRunStatus.FAILED
 
@@ -7283,6 +7445,186 @@ async def test_workspace_build_queue_data_result_memory_output_completes_run(
         "message.completed",
     ]
     assert envelopes[-1]["payload"]["payload"]["status"] == "COMPLETED"
+
+
+async def test_no_visible_response_failure_reconciles_existing_visible_assistant_row(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+    current_user: User,
+) -> None:
+    user_message = MessageTable(
+        text="store memory_key=memory_smoke_code value=ORCHID-731",
+        sender="User",
+        sender_name="User",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+        session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
+    )
+    assistant_message = MessageTable(
+        text="MEM_STORED: memory_smoke_code=ORCHID-731\nCompany data used: no.",
+        sender="Machine",
+        sender_name="AI",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        run_id=workspace_run.id,
+        content_blocks=[],
+        category="message",
+        session_metadata={
+            "workspace_run_id": str(workspace_run.id),
+            "user_id": str(current_user.id),
+            "parent_message_id": str(user_message.id),
+            "workspace_turn_id": str(user_message.id),
+        },
+    )
+    await _persist(async_session, user_message, assistant_message)
+
+    envelopes = [
+        envelope
+        async for envelope in WorkspaceRunService._fail_workspace_build_without_visible_output(
+            async_session,
+            workspace_run,
+            state=WorkspaceBuildStreamState(),
+            job_id=None,
+            reason="no_visible_assistant_response",
+            error="Workspace build ended without a visible assistant response",
+            since_message_id_or_timestamp=user_message,
+        )
+    ]
+
+    assert [envelope["event"] for envelope in envelopes] == ["run.status.updated"]
+    assert envelopes[0]["payload"]["payload"]["status"] == "COMPLETED"
+    assert not any(
+        envelope["event"] == "trace.event.created"
+        and envelope["payload"]["payload"].get("raw_event", {}).get("reason") == "no_visible_assistant_response"
+        for envelope in envelopes
+    )
+    await async_session.refresh(workspace_run)
+    assert workspace_run.status == WorkspaceRunStatus.COMPLETED
+
+
+async def test_no_visible_response_failure_ignores_previous_turn_visible_assistant_row(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+    current_user: User,
+) -> None:
+    previous_user_message = MessageTable(
+        text="store memory_key=memory_smoke_code value=ORCHID-731",
+        sender="User",
+        sender_name="User",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+        session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
+    )
+    previous_assistant_message = MessageTable(
+        text="MEM_STORED: memory_smoke_code=ORCHID-731\nCompany data used: no.",
+        sender="Machine",
+        sender_name="AI",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        run_id=workspace_run.id,
+        content_blocks=[],
+        category="message",
+        session_metadata={
+            "workspace_run_id": str(workspace_run.id),
+            "user_id": str(current_user.id),
+            "parent_message_id": str(previous_user_message.id),
+            "workspace_turn_id": str(previous_user_message.id),
+        },
+    )
+    current_user_message = MessageTable(
+        text="recall memory_key=memory_smoke_code",
+        sender="User",
+        sender_name="User",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+        session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
+        timestamp=previous_assistant_message.timestamp + timedelta(seconds=1),
+    )
+    await _persist(async_session, previous_user_message, previous_assistant_message, current_user_message)
+
+    envelopes = [
+        envelope
+        async for envelope in WorkspaceRunService._fail_workspace_build_without_visible_output(
+            async_session,
+            workspace_run,
+            state=WorkspaceBuildStreamState(),
+            job_id=None,
+            reason="no_visible_assistant_response",
+            error="Workspace build ended without a visible assistant response",
+            since_message_id_or_timestamp=current_user_message,
+        )
+    ]
+
+    assert [envelope["event"] for envelope in envelopes] == [
+        "workspace.error",
+        "trace.event.created",
+        "run.status.updated",
+    ]
+    assert envelopes[1]["payload"]["payload"].get("raw_event", {}).get("reason") == "no_visible_assistant_response"
+    await async_session.refresh(workspace_run)
+    assert workspace_run.status == WorkspaceRunStatus.FAILED
+
+
+async def test_failed_terminal_reason_does_not_complete_from_existing_current_turn_assistant_row(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+    current_user: User,
+) -> None:
+    user_message = MessageTable(
+        text="question that eventually fails",
+        sender="User",
+        sender_name="User",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+        session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
+    )
+    assistant_message = MessageTable(
+        text="Visible answer persisted before the backing job failed.",
+        sender="Machine",
+        sender_name="AI",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        run_id=workspace_run.id,
+        content_blocks=[],
+        category="message",
+        session_metadata={
+            "workspace_run_id": str(workspace_run.id),
+            "user_id": str(current_user.id),
+            "parent_message_id": str(user_message.id),
+            "workspace_turn_id": str(user_message.id),
+        },
+    )
+    await _persist(async_session, user_message, assistant_message)
+
+    envelopes = [
+        envelope
+        async for envelope in WorkspaceRunService._fail_workspace_build_without_visible_output(
+            async_session,
+            workspace_run,
+            state=WorkspaceBuildStreamState(visible_assistant_output_seen=True),
+            job_id=None,
+            reason="build_job_failed",
+            error="Workspace build job failed",
+            since_message_id_or_timestamp=user_message,
+        )
+    ]
+
+    assert [envelope["event"] for envelope in envelopes] == [
+        "workspace.error",
+        "trace.event.created",
+        "run.status.updated",
+    ]
+    assert envelopes[1]["payload"]["payload"].get("raw_event", {}).get("reason") == "build_job_failed"
+    await async_session.refresh(workspace_run)
+    assert workspace_run.status == WorkspaceRunStatus.FAILED
 
 
 async def test_workspace_build_queue_data_result_matching_user_prompt_creates_assistant_synthetic(
@@ -9839,6 +10181,37 @@ async def test_queue_none_non_terminal_with_graph_job_running_does_not_fail(
         await task
     assert fake_queue_service.cancelled_job_ids == []
     assert workspace_run.status != WorkspaceRunStatus.FAILED
+
+
+async def test_visible_chunk_with_failed_graph_job_marks_run_failed_case_insensitive_reason(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+) -> None:
+    graph_run_id = uuid4()
+    await _persist(async_session, Job(job_id=graph_run_id, flow_id=workspace_run.flow_id, status=JobStatus.FAILED))
+
+    envelopes = await _collect_build_queue_workspace_envelopes(
+        async_session,
+        workspace_run,
+        [
+            {
+                "event": "token",
+                "data": {"chunk": "partial visible chunk", "graphRunId": str(graph_run_id)},
+            }
+        ],
+        job_id=str(uuid4()),
+    )
+
+    assert [envelope["event"] for envelope in envelopes] == [
+        "trace.event.created",
+        "message.delta",
+        "workspace.error",
+        "trace.event.created",
+        "run.status.updated",
+    ]
+    assert envelopes[3]["payload"]["payload"].get("raw_event", {}).get("reason") == "build_job_failed"
+    await async_session.refresh(workspace_run)
+    assert workspace_run.status == WorkspaceRunStatus.FAILED
 
 
 async def test_terminal_fallback_uses_graph_job_status(
