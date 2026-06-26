@@ -9326,6 +9326,44 @@ def test_workspace_safe_tool_result_state_deduplicates_canonical_candidates() ->
     assert payload not in state.safe_tool_result_texts
 
 
+def test_workspace_explicit_denial_flag_without_ok_false_is_policy_denied() -> None:
+    candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(
+        {"denied": True, "message": "Access blocked"}
+    )
+
+    assert candidate is not None
+    assert candidate.outcome == "policy_denied"
+    assert (
+        WorkspaceRunService._format_workspace_assistant_candidate(candidate) == "Access blocked\nCompany data used: no."
+    )
+
+
+def test_workspace_tool_result_value_field_formats_canonical_plain_text() -> None:
+    candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(
+        {"value": "SMOKE_POLICY_ALLOWED: value granted"}
+    )
+
+    assert candidate is not None
+    assert WorkspaceRunService._format_workspace_assistant_candidate(candidate) == (
+        "SMOKE_POLICY_ALLOWED: value granted\nCompany data used: no."
+    )
+
+
+def test_workspace_markerless_denial_is_not_generic_visible_output() -> None:
+    payload = {"denied": True, "message": "Access blocked"}
+
+    assert WorkspaceRunService._extract_safe_workspace_assistant_candidate(payload) is not None
+    assert WorkspaceRunService._extract_safe_workspace_visible_output(payload) is None
+
+
+def test_workspace_safe_visible_output_formats_supported_candidate_fields() -> None:
+    text = WorkspaceRunService._extract_safe_workspace_visible_output(
+        {"final_answer": "SMOKE_POLICY_ALLOWED: final granted", "evidence_scheduled": False}
+    )
+
+    assert text == "SMOKE_POLICY_ALLOWED: final granted\nCompany data used: no."
+
+
 def test_workspace_markerless_structured_denial_candidate_is_remembered() -> None:
     state = WorkspaceBuildStreamState()
     candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(

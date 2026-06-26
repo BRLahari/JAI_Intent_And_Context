@@ -8963,7 +8963,13 @@ class WorkspaceRunService:
         shaped for users, while rejecting raw/debug/internal tool payloads and secrets.
         """
         candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(value)
-        return candidate.text if candidate is not None else None
+        if candidate is None:
+            return None
+        if candidate.outcome == "policy_denied" and not WorkspaceRunService._text_contains_safe_workspace_marker(
+            candidate.text
+        ):
+            return None
+        return WorkspaceRunService._format_workspace_assistant_candidate(candidate)
 
     @staticmethod
     def _extract_safe_workspace_assistant_candidate(value: Any) -> WorkspaceAssistantCandidate | None:
@@ -9020,7 +9026,11 @@ class WorkspaceRunService:
                 return None
             return stripped
 
-        def merge_company(parent: Any, child: WorkspaceAssistantCandidate) -> WorkspaceAssistantCandidate:
+        def merge_company(
+            parent: Any,
+            child: WorkspaceAssistantCandidate,
+            parent_outcome: Literal["success", "policy_denied"] = "success",
+        ) -> WorkspaceAssistantCandidate:
             company_data_used = child.company_data_used if child.company_data_used is not None else parent
             text = child.text
             if (
@@ -9028,16 +9038,20 @@ class WorkspaceRunService:
                 and company_data_used is None
             ):
                 company_data_used = False
-            if child.outcome == "policy_denied" and company_data_used is None:
+            if (child.outcome == "policy_denied" or parent_outcome == "policy_denied") and company_data_used is None:
                 company_data_used = False
             return WorkspaceAssistantCandidate(
                 text=text,
                 company_data_used=company_data_used,
-                outcome=child.outcome,
+                outcome="policy_denied" if parent_outcome == "policy_denied" else child.outcome,
                 source=child.source,
             )
 
-        def extract(item: Any, inherited_company: Any = None) -> WorkspaceAssistantCandidate | None:
+        def extract(
+            item: Any,
+            inherited_company: Any = None,
+            inherited_outcome: Literal["success", "policy_denied"] = "success",
+        ) -> WorkspaceAssistantCandidate | None:
             if isinstance(item, str):
                 stripped = item.strip()
                 if not stripped:
@@ -9048,8 +9062,8 @@ class WorkspaceRunService:
                     except json.JSONDecodeError:
                         parsed = None
                     if isinstance(parsed, (dict, list)):
-                        return extract(parsed, inherited_company)
-                text = safe_text(stripped)
+                        return extract(parsed, inherited_company, inherited_outcome)
+                text = safe_text(stripped, outcome=inherited_outcome)
                 if text is None:
                     return None
                 company = inherited_company
@@ -9063,20 +9077,20 @@ class WorkspaceRunService:
                 return WorkspaceAssistantCandidate(
                     text=text,
                     company_data_used=company,
-                    outcome="policy_denied" if "SMOKE_POLICY_DENIED" in text else "success",
+                    outcome="policy_denied" if "SMOKE_POLICY_DENIED" in text else inherited_outcome,
                 )
             if isinstance(item, list):
                 for child in item:
-                    candidate = extract(child, inherited_company)
+                    candidate = extract(child, inherited_company, inherited_outcome)
                     if candidate is not None:
                         return candidate
                 return None
             if not isinstance(item, dict):
                 text_attr = getattr(item, "text", None)
                 if isinstance(text_attr, str):
-                    return extract(text_attr, inherited_company)
+                    return extract(text_attr, inherited_company, inherited_outcome)
                 data_attr = getattr(item, "data", None)
-                return extract(data_attr, inherited_company) if data_attr is not None else None
+                return extract(data_attr, inherited_company, inherited_outcome) if data_attr is not None else None
 
             if WorkspaceRunService._payload_marked_raw_debug_internal(item):
                 return None
@@ -9084,7 +9098,9 @@ class WorkspaceRunService:
             company = local_company if local_company is not None else inherited_company
             is_denial = denial_signal(item)
             outcome: Literal["success", "policy_denied"] = (
-                "policy_denied" if item.get("ok") is False and is_denial else "success"
+                "policy_denied"
+                if is_denial or (item.get("ok") is False and inherited_outcome == "policy_denied")
+                else inherited_outcome
             )
             for key in (
                 "final_answer",
@@ -9096,6 +9112,7 @@ class WorkspaceRunService:
                 "content",
                 "result",
                 "output",
+                "value",
                 "data",
             ):
                 if key not in item:
@@ -9109,9 +9126,9 @@ class WorkspaceRunService:
                             company_data_used=company,
                             outcome="policy_denied" if "SMOKE_POLICY_DENIED" in text else outcome,
                         )
-                candidate = extract(child, company)
+                candidate = extract(child, company, outcome)
                 if candidate is not None:
-                    return merge_company(company, candidate)
+                    return merge_company(company, candidate, outcome)
             error = item.get("error")
             if isinstance(error, dict):
                 for key in ("message", "detail"):
@@ -9124,7 +9141,7 @@ class WorkspaceRunService:
                                 company_data_used=company if company is not None else False,
                                 outcome="policy_denied" if "SMOKE_POLICY_DENIED" in text else outcome,
                             )
-                    candidate = extract(error_value, company)
+                    candidate = extract(error_value, company, outcome)
                     if candidate is not None:
                         return WorkspaceAssistantCandidate(
                             text=candidate.text,
@@ -9135,9 +9152,9 @@ class WorkspaceRunService:
                             source=candidate.source,
                         )
             for key in ("content_blocks", "contentBlocks", "contents", "outputs", "results", "build_data"):
-                candidate = extract(item.get(key), company)
+                candidate = extract(item.get(key), company, outcome)
                 if candidate is not None:
-                    return merge_company(company, candidate)
+                    return merge_company(company, candidate, outcome)
             return None
 
         return extract(value)
