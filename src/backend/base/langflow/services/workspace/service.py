@@ -6573,17 +6573,13 @@ class WorkspaceRunService:
                                     state, envelope, prompt_text
                                 )
                                 yield envelope
-                            if state.last_fallback_candidate_outcome == "policy_denied":
-                                failed_event = await WorkspaceRunService._mark_run_failed(
-                                    session,
-                                    run,
-                                    summary="Workspace run message build failed",
-                                    error_payload={"reason": "build_cancelled"},
-                                )
-                                yield WorkspaceRunService._build_run_event_stream_envelope(failed_event)
-                            else:
-                                completed_event = await WorkspaceRunService._mark_run_completed(session, run)
-                                yield WorkspaceRunService._build_run_event_stream_envelope(completed_event)
+                            failed_event = await WorkspaceRunService._mark_run_failed(
+                                session,
+                                run,
+                                summary="Workspace run message build failed",
+                                error_payload={"reason": "build_cancelled"},
+                            )
+                            yield WorkspaceRunService._build_run_event_stream_envelope(failed_event)
                             break
                         state.cancelled_seen = True
                         async for envelope in WorkspaceRunService._fail_workspace_build_without_visible_output(

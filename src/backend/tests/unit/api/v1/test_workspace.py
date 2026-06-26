@@ -5225,6 +5225,55 @@ async def test_workspace_build_queue_sentinel_without_visible_output_fails_cance
     )
 
 
+async def test_workspace_build_queue_sentinel_after_success_fallback_still_fails_cancelled(
+    async_session: AsyncSession,
+    workspace_run: WorkspaceRun,
+    current_user: User,
+) -> None:
+    user_message = MessageTable(
+        text="Run policy-only smoke validation before sentinel",
+        sender="User",
+        sender_name="User",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+        session_metadata={"workspace_run_id": str(workspace_run.id), "user_id": str(current_user.id)},
+    )
+    await _persist(async_session, user_message)
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+    fake_queue_service.set_events(
+        [
+            {
+                "event": "workspace.tool.result",
+                "data": {"message": "SMOKE_POLICY_ALLOWED: access granted", "evidence_scheduled": False},
+            }
+        ]
+    )
+
+    events = [
+        envelope
+        async for envelope in WorkspaceRunService._workspace_envelopes_from_build_queue(
+            session=async_session,
+            run=workspace_run,
+            queue_service=fake_queue_service,
+            job_id="sentinel-after-safe-fallback-job",
+            current_user=current_user,
+            since_message_id_or_timestamp=user_message,
+        )
+    ]
+
+    event_names = [event["event"] for event in events]
+    assert "message.created" in event_names
+    assert "message.completed" in event_names
+    assert event_names[-1] == "run.status.updated"
+    created = next(event for event in events if event["event"] == "message.created")
+    assert "SMOKE_POLICY_ALLOWED" in created["payload"]["text"]
+    assert "Company data used: no." in created["payload"]["text"]
+    await async_session.refresh(workspace_run)
+    assert workspace_run.status == WorkspaceRunStatus.FAILED
+
+
 async def test_reconcile_stale_workspace_run_without_build_started_fails(
     async_session: AsyncSession,
     workspace_run: WorkspaceRun,
