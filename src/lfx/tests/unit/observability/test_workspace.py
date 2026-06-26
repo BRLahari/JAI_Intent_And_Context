@@ -218,6 +218,30 @@ def test_emit_evidence_source_nowait_records_from_worker_thread() -> None:
 
     asyncio.run(run())
 
+
+def test_emit_evidence_source_nowait_does_not_block_recorder_loop() -> None:
+    async def run() -> None:
+        recorder = FakeRecorder()
+
+        with workspace_observation_context(run_id="run-loop"):
+            async with set_workspace_observation_recorder(recorder):
+                scheduled = emit_evidence_source_nowait(
+                    source_type="table",
+                    name="orders",
+                    metadata={"queryHash": "loop123"},
+                )
+                assert scheduled is True
+                assert recorder.evidence == []
+                await asyncio.sleep(0)
+
+        assert len(recorder.evidence) == 1
+        observation = recorder.evidence[0][1]
+        assert observation.source_type == "table"
+        assert observation.metadata == {"queryHash": "loop123"}
+
+    asyncio.run(run())
+
+
 def test_emit_memory_entry_nowait_records_from_worker_thread() -> None:
     async def run() -> None:
         recorder = FakeRecorder()

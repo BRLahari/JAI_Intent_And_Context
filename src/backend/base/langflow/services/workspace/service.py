@@ -7454,10 +7454,14 @@ class WorkspaceRunService:
                 message, prompt_text=prompt_text or user_message.text, candidate_text=candidate_text
             ):
                 fallback.append(message)
-        candidates = strict or fallback
+        candidates = [(message, True) for message in strict] + [(message, False) for message in fallback]
         if not candidates:
             return None
-        return max(candidates, key=WorkspaceRunService._workspace_message_finality_score)
+        message, _is_strict = max(
+            candidates,
+            key=lambda item: (WorkspaceRunService._workspace_message_finality_score(item[0]), item[1]),
+        )
+        return message
 
     @staticmethod
     async def _hide_duplicate_workspace_assistant_messages_for_turn(
@@ -7508,8 +7512,13 @@ class WorkspaceRunService:
         existing = await WorkspaceRunService._find_workspace_assistant_message_for_turn(
             session, run, user_message, prompt_text=user_message.text, candidate_text=visible_text
         )
+        incoming_candidate = WorkspaceRunService._extract_safe_workspace_assistant_candidate(visible_text)
+        is_policy_denial_fallback = (
+            incoming_candidate is not None and incoming_candidate.outcome == "policy_denied"
+        ) or "SMOKE_POLICY_DENIED" in visible_text
         should_preserve_existing_text = (
             existing is not None
+            and not is_policy_denial_fallback
             and source in {"tool_output_fallback", "token_stream"}
             and WorkspaceRunService._workspace_message_finality_score(existing) > len(visible_text)
         )
