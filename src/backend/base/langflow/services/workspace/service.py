@@ -6490,7 +6490,8 @@ class WorkspaceRunService:
                 for envelope in fallback_envelopes:
                     WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope, prompt_text)
                     yield envelope
-                if state.last_fallback_candidate_outcome == "policy_denied":
+                clean_completed_without_terminal = reason == "build_task_completed_without_terminal_event"
+                if state.last_fallback_candidate_outcome == "policy_denied" or not clean_completed_without_terminal:
                     failed_event = await WorkspaceRunService._mark_run_failed(
                         session,
                         run,
@@ -7378,7 +7379,8 @@ class WorkspaceRunService:
     ) -> list[dict[str, Any]]:
         emitted_message_ids = emitted_message_ids if emitted_message_ids is not None else set()
         state.last_fallback_candidate_outcome = None
-        if state.visible_assistant_output_seen:
+        force_policy_denied_candidate = allowed_outcomes == {"policy_denied"}
+        if state.visible_assistant_output_seen and not force_policy_denied_candidate:
             return []
 
         since_timestamp, _ = await WorkspaceRunService._workspace_memory_fallback_turn_context(
@@ -7387,8 +7389,10 @@ class WorkspaceRunService:
         if user_message is None and isinstance(since_message_id_or_timestamp, MessageTable):
             user_message = since_message_id_or_timestamp
 
-        # 1. Normal persisted assistant messages win and are never overwritten by fallback.
-        if user_message is not None:
+        # 1. Normal persisted assistant messages win and are never overwritten by fallback,
+        # except for policy-denied terminal events, which must replace partial output
+        # with the canonical denial assistant message before the run fails.
+        if user_message is not None and not force_policy_denied_candidate:
             existing_turn_message = await WorkspaceRunService._find_workspace_assistant_message_for_turn(
                 session, run, user_message
             )
@@ -7401,7 +7405,7 @@ class WorkspaceRunService:
                 ]
         existing_assistant_message = (
             await WorkspaceRunService._latest_visible_assistant_output_since(session, run, since_timestamp)
-            if since_timestamp is not None
+            if since_timestamp is not None and not force_policy_denied_candidate
             else None
         )
         if existing_assistant_message is not None:
@@ -7416,7 +7420,13 @@ class WorkspaceRunService:
 
         # 2/3. AgentFinish/Output text normally arrives as add_message; when only
         # deltas arrived, make them canonical before considering tool output.
-        text = state.accumulated_message_delta_text.strip() if state.accumulated_message_delta_text else None
+        text = (
+            None
+            if force_policy_denied_candidate
+            else state.accumulated_message_delta_text.strip()
+            if state.accumulated_message_delta_text
+            else None
+        )
         source = "token_stream"
 
         # 4. Last-resort tool output fallback, using only captured safe visible text.
