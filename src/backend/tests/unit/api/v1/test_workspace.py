@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from langflow.api.router import router
 from langflow.api.utils.flow_utils import compute_virtual_flow_id
 from langflow.api.v1 import workspace_router
+from langflow.schema.message import MessageResponse
 from langflow.services.auth.utils import get_current_active_user
 from langflow.services.database.models.flow.model import AccessTypeEnum, Flow
 from langflow.services.database.models.jobs.model import Job, JobStatus
@@ -9063,7 +9064,22 @@ async def test_upsert_workspace_assistant_message_for_turn_creates_visible_canon
     assert WorkspaceRunService._derive_message_actor(message.sender, message.sender_name) == "assistant"
     assert message.category == "message"
     assert message.text == "MEM_STORED: memory_smoke_code=ORCHID-731\nCompany data used: no."
-    assert {"title": "Output", "type": "text", "text": message.text} in message.content_blocks
+    assert message.content_blocks == [
+        {
+            "title": "Output",
+            "contents": [
+                {
+                    "type": "text",
+                    "text": message.text,
+                    "duration": None,
+                    "header": {"title": "Output", "icon": "MessageSquare"},
+                }
+            ],
+            "allow_markdown": True,
+            "media_url": None,
+        }
+    ]
+    MessageResponse.model_validate(message, from_attributes=True)
     assert message.session_metadata["workspace_run_id"] == str(workspace_run.id)
     assert message.session_metadata["parent_message_id"] == str(user_message.id)
     assert message.session_metadata["workspace_turn_id"] == str(user_message.id)
