@@ -510,6 +510,8 @@ class WorkspaceAssistantCandidate:
 @dataclass
 class WorkspaceBuildStreamState:
     visible_assistant_output_seen: bool = False
+    workspace_build_started_job_id: str | None = None
+    graph_run_id: str | None = None
     safe_tool_result_candidates: list[WorkspaceAssistantCandidate] = field(default_factory=list)
     safe_tool_result_texts: list[str] = field(default_factory=list)
     memory_result_texts: list[str] = field(default_factory=list)
@@ -6077,6 +6079,7 @@ class WorkspaceRunService:
                             flow_name=None,
                             source_flow_id=execution_flow_id if execution_flow_id != persistence_flow_id else None,
                         )
+                        build_stream_state.workspace_build_started_job_id = job_id
                         register_job_owner = getattr(queue_service, "register_job_owner", None)
                         if register_job_owner is not None:
                             try:
@@ -6218,6 +6221,7 @@ class WorkspaceRunService:
             backing_terminal, _terminal_reason = await WorkspaceRunService._workspace_backing_build_terminal(
                 session,
                 job_id if "job_id" in locals() else None,
+                build_stream_state.graph_run_id,
                 event_task,
                 build_stream_state,
             )
@@ -6282,14 +6286,17 @@ class WorkspaceRunService:
     async def _workspace_job_failure_reason(
         *,
         session: AsyncSession,
-        job_id: str | None,
+        workspace_build_started_job_id: str | None = None,
+        graph_run_id: str | None = None,
+        job_id: str | None = None,
         visible_assistant_output_seen: bool,
     ) -> tuple[str, str] | None:
         """Return a workspace-safe failure reason when the backing job has reached a terminal state."""
-        if not job_id:
+        selected_job_id = graph_run_id or workspace_build_started_job_id or job_id
+        if not selected_job_id:
             return None
         try:
-            job_uuid = UUID(str(job_id))
+            job_uuid = UUID(str(selected_job_id))
         except ValueError:
             return None
         job = await session.get(Job, job_uuid)
@@ -6419,7 +6426,8 @@ class WorkspaceRunService:
     @staticmethod
     async def _workspace_backing_build_terminal(
         session: AsyncSession,
-        job_id: str | None,
+        workspace_build_started_job_id: str | None,
+        graph_run_id: str | None,
         event_task: asyncio.Task | None,
         state: WorkspaceBuildStreamState,
     ) -> tuple[bool, str | None]:
@@ -6434,20 +6442,86 @@ class WorkspaceRunService:
             if event_task.cancelled():
                 return True, "event_task_cancelled"
             return True, "event_task_done"
-        if job_id:
+        selected_job_id = graph_run_id or workspace_build_started_job_id
+        selected_label = "graph_run_id" if graph_run_id else "workspace_build_started_job_id"
+        if selected_job_id:
             try:
-                job_uuid = UUID(str(job_id))
+                job_uuid = UUID(str(selected_job_id))
             except ValueError:
                 return True, "build_cancelled"
             if job_uuid is not None:
                 job = await session.get(Job, job_uuid)
                 if job is not None:
                     if job.status in {JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED, JobStatus.TIMED_OUT}:
-                        return True, f"job_{job.status.value}"
-                    return False, f"job_{job.status.value}"
+                        return True, f"{selected_label}_job_{job.status.value}"
+                    return False, f"{selected_label}_job_{job.status.value}"
         if event_task is None:
             return True, "queue_sentinel_no_event_task"
         return False, None
+
+    @staticmethod
+    def _extract_graph_run_id_from_build_payload(value: Any, workspace_run_id: UUID) -> str | None:
+        """Extract the backing graph job UUID from a build payload without returning the workspace run id."""
+        workspace_run_id_str = str(workspace_run_id)
+        graph_keys = {"graph_run_id", "graphRunId"}
+        run_keys = {"run_id", "runId"}
+        seen: set[int] = set()
+
+        def valid_uuid(candidate: Any) -> str | None:
+            if not isinstance(candidate, str):
+                return None
+            try:
+                parsed = UUID(candidate)
+            except ValueError:
+                return None
+            parsed_str = str(parsed)
+            if parsed_str == workspace_run_id_str:
+                return None
+            return parsed_str
+
+        def walk(node: Any, depth: int = 0) -> str | None:
+            if depth > 8:
+                return None
+            if isinstance(node, dict):
+                node_id = id(node)
+                if node_id in seen:
+                    return None
+                seen.add(node_id)
+                for key in graph_keys:
+                    if extracted := valid_uuid(node.get(key)):
+                        return extracted
+                session_metadata = node.get("session_metadata")
+                if isinstance(session_metadata, dict):
+                    for key in graph_keys:
+                        if extracted := valid_uuid(session_metadata.get(key)):
+                            return extracted
+                session_metadata = node.get("sessionMetadata")
+                if isinstance(session_metadata, dict):
+                    for key in graph_keys:
+                        if extracted := valid_uuid(session_metadata.get(key)):
+                            return extracted
+                properties = node.get("properties")
+                if isinstance(properties, dict):
+                    for key in graph_keys:
+                        if extracted := valid_uuid(properties.get(key)):
+                            return extracted
+                for key in run_keys:
+                    if extracted := valid_uuid(node.get(key)):
+                        return extracted
+                for child in node.values():
+                    if extracted := walk(child, depth + 1):
+                        return extracted
+            elif isinstance(node, list | tuple):
+                node_id = id(node)
+                if node_id in seen:
+                    return None
+                seen.add(node_id)
+                for child in node[:50]:
+                    if extracted := walk(child, depth + 1):
+                        return extracted
+            return None
+
+        return walk(value)
 
     @staticmethod
     async def _workspace_envelopes_from_build_queue(
@@ -6465,6 +6539,7 @@ class WorkspaceRunService:
         """Map raw build queue events into workspace stream envelopes."""
         emitted_message_ids = emitted_message_ids if emitted_message_ids is not None else set()
         state = state or WorkspaceBuildStreamState()
+        state.workspace_build_started_job_id = state.workspace_build_started_job_id or job_id
         main_queue, _, event_task, _ = queue_service.get_queue_data(job_id)
         heartbeat_task = WorkspaceRunService._start_workspace_build_heartbeat(queue_service, job_id)
         first_event_seen = False
@@ -6499,7 +6574,8 @@ class WorkspaceRunService:
             if default_reason != "build_task_completed_without_terminal_event":
                 job_failure = await WorkspaceRunService._workspace_job_failure_reason(
                     session=session,
-                    job_id=job_id,
+                    workspace_build_started_job_id=job_id,
+                    graph_run_id=state.graph_run_id,
                     visible_assistant_output_seen=state.visible_assistant_output_seen,
                 )
             if job_failure is not None:
@@ -6561,6 +6637,7 @@ class WorkspaceRunService:
                 reason=reason,
                 error=error,
                 raw_build_event_counts=dict(raw_build_event_counts),
+                event_task=event_task,
             ):
                 yield failed_envelope
 
@@ -6604,7 +6681,7 @@ class WorkspaceRunService:
                     break
                 if value is None:
                     terminal, terminal_reason = await WorkspaceRunService._workspace_backing_build_terminal(
-                        session, job_id, event_task, state
+                        session, job_id, state.graph_run_id, event_task, state
                     )
                     if not terminal:
                         await WorkspaceRunService._append_raw_build_trace_event(
@@ -6615,6 +6692,7 @@ class WorkspaceRunService:
                                 "reason": "queue_none_non_terminal",
                                 "workspace_run_id": str(run.id),
                                 "workspace_build_started_job_id": job_id,
+                                "graph_run_id": state.graph_run_id,
                                 "event_task_done": event_task.done() if event_task is not None else None,
                                 "job_status": terminal_reason,
                                 "build_end_seen": state.build_end_seen,
@@ -6642,6 +6720,11 @@ class WorkspaceRunService:
                     continue
                 event_type = raw_event.get("event")
                 raw_build_event_counts[str(event_type)] += 1
+                discovered_graph_run_id = WorkspaceRunService._extract_graph_run_id_from_build_payload(
+                    raw_event, run.id
+                )
+                if discovered_graph_run_id is not None:
+                    state.graph_run_id = discovered_graph_run_id
                 if not first_event_seen:
                     first_event_seen = True
                     diagnostic_event = await WorkspaceRunService._append_raw_build_trace_event(
@@ -6651,6 +6734,8 @@ class WorkspaceRunService:
                         payload={
                             "reason": "workspace.build.first_event",
                             "job_id": job_id,
+                            "workspace_build_started_job_id": state.workspace_build_started_job_id or job_id,
+                            "graph_run_id": state.graph_run_id,
                             "run_id": str(run.id),
                             "session_id": run.session_id,
                             "event_type": str(event_type),
@@ -6828,6 +6913,7 @@ class WorkspaceRunService:
                         reason="build_cancelled",
                         error="Workspace build was cancelled before producing a visible assistant response",
                         raw_build_event_counts=dict(raw_build_event_counts),
+                        event_task=event_task,
                     ):
                         yield envelope
                     break
@@ -6894,6 +6980,7 @@ class WorkspaceRunService:
                                 reason="no_visible_assistant_response",
                                 error="Workspace build ended without a visible assistant response",
                                 raw_build_event_counts=dict(raw_build_event_counts),
+                                event_task=event_task,
                             ):
                                 yield envelope
                     break
@@ -7657,13 +7744,29 @@ class WorkspaceRunService:
         reason: str,
         error: str,
         raw_build_event_counts: dict[str, int] | None = None,
+        event_task: asyncio.Task | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
+        selected_backing_job_id = state.graph_run_id or state.workspace_build_started_job_id or job_id
+        selected_backing_job_status = None
+        if selected_backing_job_id:
+            try:
+                selected_job = await session.get(Job, UUID(str(selected_backing_job_id)))
+            except ValueError:
+                selected_job = None
+            if selected_job is not None:
+                selected_backing_job_status = selected_job.status.value
         diagnostic_payload = {
             "reason": reason,
             "state": WorkspaceRunService._safe_build_stream_state_payload(state),
             "event_counts": dict(raw_build_event_counts or state.event_counts),
             "visible_assistant_output_seen": state.visible_assistant_output_seen,
             "job_id": job_id,
+            "workspace_build_started_job_id": state.workspace_build_started_job_id or job_id,
+            "graph_run_id": state.graph_run_id,
+            "selected_backing_job_id": selected_backing_job_id,
+            "selected_backing_job_status": selected_backing_job_status,
+            "event_task_done": event_task.done() if event_task is not None else None,
+            "build_end_seen": state.build_end_seen,
             "run_id": str(run.id),
             "session_id": run.session_id,
         }
@@ -7791,6 +7894,14 @@ class WorkspaceRunService:
         existing_message = await WorkspaceRunService._message_from_build_event(
             session, run, data, prompt_text=prompt_text
         )
+        if state is not None:
+            discovered_graph_run_id = WorkspaceRunService._extract_graph_run_id_from_build_payload(data, run.id)
+            if discovered_graph_run_id is None and existing_message is not None:
+                discovered_graph_run_id = WorkspaceRunService._extract_graph_run_id_from_build_payload(
+                    existing_message.session_metadata, run.id
+                )
+            if discovered_graph_run_id is not None:
+                state.graph_run_id = discovered_graph_run_id
         if existing_message is not None and WorkspaceRunService._is_existing_message_stream_chunk(
             existing_message, data
         ):
