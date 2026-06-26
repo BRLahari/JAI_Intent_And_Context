@@ -6203,8 +6203,9 @@ class WorkspaceRunService:
             yield _workspace_sse_payload(WorkspaceRunService._build_workspace_error_envelope(run, {"error": str(exc)}))
             yield _workspace_sse_payload(WorkspaceRunService._build_run_event_stream_envelope(error_event))
         finally:
-            if event_task is not None and not event_task.done():
-                event_task.cancel()
+            # Do not cancel the backing build task on normal stream finalization.
+            # Cancellation is reserved for explicit client aborts and timeout paths.
+            pass
 
         if not title_event_emitted and title_event_task is not None:
             title_event = await WorkspaceRunService._await_session_title_generation_event(title_event_task)
@@ -6214,6 +6215,14 @@ class WorkspaceRunService:
                 )
 
         if not failed and not completed:
+            backing_terminal, _terminal_reason = await WorkspaceRunService._workspace_backing_build_terminal(
+                session,
+                job_id if "job_id" in locals() else None,
+                event_task,
+                build_stream_state,
+            )
+            if not backing_terminal:
+                return
             if build_stream_state.visible_assistant_output_seen:
                 token_envelopes = await WorkspaceRunService._persist_token_stream_assistant_output_if_needed(
                     session,
@@ -6248,8 +6257,16 @@ class WorkspaceRunService:
                             build_stream_state, envelope, payload.text
                         )
                         yield _workspace_sse_payload(envelope)
-                    completion_event = await WorkspaceRunService._mark_run_completed(session, run)
-                    yield _workspace_sse_payload(WorkspaceRunService._build_run_event_stream_envelope(completion_event))
+                    if build_stream_state.last_fallback_candidate_outcome == "policy_denied":
+                        terminal_event = await WorkspaceRunService._mark_run_failed(
+                            session,
+                            run,
+                            summary="Workspace run message build failed",
+                            error_payload={"reason": "policy_denied"},
+                        )
+                    else:
+                        terminal_event = await WorkspaceRunService._mark_run_completed(session, run)
+                    yield _workspace_sse_payload(WorkspaceRunService._build_run_event_stream_envelope(terminal_event))
                 else:
                     async for envelope in WorkspaceRunService._fail_workspace_build_without_visible_output(
                         session,
@@ -6398,6 +6415,39 @@ class WorkspaceRunService:
         except ValueError:
             execution_flow_id = run.flow_id
         return execution_flow_id, run.flow_id
+
+    @staticmethod
+    async def _workspace_backing_build_terminal(
+        session: AsyncSession,
+        job_id: str | None,
+        event_task: asyncio.Task | None,
+        state: WorkspaceBuildStreamState,
+    ) -> tuple[bool, str | None]:
+        """Return whether the backing graph build is terminal.
+
+        Fallback/failure finalization must wait for the real graph build rather
+        than treating a quiet/closed stream queue as terminal.
+        """
+        if state.build_end_seen:
+            return True, "build_end_seen"
+        if event_task is not None and event_task.done():
+            if event_task.cancelled():
+                return True, "event_task_cancelled"
+            return True, "event_task_done"
+        if job_id:
+            try:
+                job_uuid = UUID(str(job_id))
+            except ValueError:
+                return True, "build_cancelled"
+            if job_uuid is not None:
+                job = await session.get(Job, job_uuid)
+                if job is not None:
+                    if job.status in {JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED, JobStatus.TIMED_OUT}:
+                        return True, f"job_{job.status.value}"
+                    return False, f"job_{job.status.value}"
+        if event_task is None:
+            return True, "queue_sentinel_no_event_task"
+        return False, None
 
     @staticmethod
     async def _workspace_envelopes_from_build_queue(
@@ -6553,43 +6603,31 @@ class WorkspaceRunService:
                         yield envelope
                     break
                 if value is None:
-                    if not state.build_end_seen and not state.visible_assistant_output_seen:
-                        fallback_envelopes = await WorkspaceRunService._try_synthesize_safe_fallback_before_terminal(
+                    terminal, terminal_reason = await WorkspaceRunService._workspace_backing_build_terminal(
+                        session, job_id, event_task, state
+                    )
+                    if not terminal:
+                        await WorkspaceRunService._append_raw_build_trace_event(
                             session,
                             run,
-                            state=state,
-                            prompt_text=prompt_text,
-                            current_user=current_user,
-                            user_message=since_message_id_or_timestamp
-                            if isinstance(since_message_id_or_timestamp, MessageTable)
-                            else None,
-                            since_message_id_or_timestamp=since_message_id_or_timestamp,
-                            emitted_message_ids=emitted_message_ids,
-                            allowed_outcomes={"success", "policy_denied"},
+                            source_event="workspace.build.queue_none_non_terminal",
+                            payload={
+                                "reason": "queue_none_non_terminal",
+                                "workspace_run_id": str(run.id),
+                                "workspace_build_started_job_id": job_id,
+                                "event_task_done": event_task.done() if event_task is not None else None,
+                                "job_status": terminal_reason,
+                                "build_end_seen": state.build_end_seen,
+                                "visible_assistant_output_seen": state.visible_assistant_output_seen,
+                            },
+                            summary="queue_none_non_terminal",
                         )
-                        if fallback_envelopes:
-                            for envelope in fallback_envelopes:
-                                WorkspaceRunService._update_build_stream_state_for_envelope(
-                                    state, envelope, prompt_text
-                                )
-                                yield envelope
-                            failed_event = await WorkspaceRunService._mark_run_failed(
-                                session,
-                                run,
-                                summary="Workspace run message build failed",
-                                error_payload={"reason": "build_cancelled"},
-                            )
-                            yield WorkspaceRunService._build_run_event_stream_envelope(failed_event)
-                            break
-                        state.cancelled_seen = True
-                        async for envelope in WorkspaceRunService._fail_workspace_build_without_visible_output(
-                            session,
-                            run,
-                            state=state,
-                            job_id=job_id,
-                            reason="build_cancelled",
-                            error="Workspace build was cancelled before producing a visible assistant response",
-                            raw_build_event_counts=dict(raw_build_event_counts),
+                        await asyncio.sleep(0.05)
+                        continue
+                    if not state.visible_assistant_output_seen:
+                        async for envelope in fail_for_build_task_state(
+                            terminal_reason or "build_terminal_without_visible_assistant_response",
+                            "Workspace build ended without a visible assistant response",
                         ):
                             yield envelope
                     break
@@ -6835,8 +6873,16 @@ class WorkspaceRunService:
                                     state, envelope, prompt_text
                                 )
                                 yield envelope
-                            completion_event = await WorkspaceRunService._mark_run_completed(session, run)
-                            envelope = WorkspaceRunService._build_run_event_stream_envelope(completion_event)
+                            if state.last_fallback_candidate_outcome == "policy_denied":
+                                terminal_event = await WorkspaceRunService._mark_run_failed(
+                                    session,
+                                    run,
+                                    summary="Workspace run message build failed",
+                                    error_payload={"reason": "policy_denied"},
+                                )
+                            else:
+                                terminal_event = await WorkspaceRunService._mark_run_completed(session, run)
+                            envelope = WorkspaceRunService._build_run_event_stream_envelope(terminal_event)
                             WorkspaceRunService._update_build_stream_state_for_envelope(state, envelope, prompt_text)
                             yield envelope
                         else:
@@ -7215,7 +7261,19 @@ class WorkspaceRunService:
 
     @staticmethod
     def _workspace_output_text_block(text: str) -> dict[str, Any]:
-        return {"title": "Output", "type": "text", "text": text}
+        return {
+            "title": "Output",
+            "contents": [
+                {
+                    "type": "text",
+                    "text": text,
+                    "duration": None,
+                    "header": {"title": "Output", "icon": "MessageSquare"},
+                }
+            ],
+            "allow_markdown": True,
+            "media_url": None,
+        }
 
     @staticmethod
     async def _find_workspace_assistant_message_for_turn(
@@ -7258,7 +7316,7 @@ class WorkspaceRunService:
         if not any(
             isinstance(block, dict)
             and str(block.get("title") or "").strip().lower() == "output"
-            and str(block.get("type") or "").strip().lower() == "text"
+            and isinstance(block.get("contents"), list)
             for block in blocks
         ):
             blocks = [*blocks, WorkspaceRunService._workspace_output_text_block(visible_text)]
@@ -7350,7 +7408,7 @@ class WorkspaceRunService:
         if text and not any(
             isinstance(block, dict)
             and str(block.get("title") or "").strip().lower() == "output"
-            and str(block.get("type") or "").strip().lower() == "text"
+            and isinstance(block.get("contents"), list)
             for block in blocks
         ):
             blocks = [*blocks, WorkspaceRunService._workspace_output_text_block(text)]
