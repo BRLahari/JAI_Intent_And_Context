@@ -57,10 +57,12 @@ COPY ./src/lfx/README.md /app/src/lfx/README.md
 COPY ./src/lfx/pyproject.toml /app/src/lfx/pyproject.toml
 COPY ./src/sdk/README.md /app/src/sdk/README.md
 COPY ./src/sdk/pyproject.toml /app/src/sdk/pyproject.toml
+
 # Workspace members must exist before the first uv sync resolves local
 # workspace distributions declared in pyproject.toml / uv.lock.
 COPY ./src/bundles /app/src/bundles
 COPY ./src/langflow-stepflow /app/src/langflow-stepflow
+
 # RBAC is force-included by langflow-base's wheel build, so it must
 # exist before the first uv sync builds langflow-base.
 COPY ./src/rbac/__init__.py /app/src/rbac/__init__.py
@@ -119,15 +121,31 @@ COPY --from=builder /usr/local/bin/uvx /usr/local/bin/uvx
 
 # Reuse the fixed Node.js/npm version installed in the builder image instead of
 # resolving latest-v22.x dynamically during runtime image construction.
+#
+# Do not COPY npm/npx from /usr/local/bin directly. In the Node.js tarball these
+# entries are symlinks into /usr/local/lib/node_modules/npm/bin. Copying them
+# directly across stages can materialize the target JS file at /usr/local/bin,
+# which breaks npm's relative require("../lib/cli.js") resolution.
 COPY --from=builder /usr/local/bin/node /usr/local/bin/node
-COPY --from=builder /usr/local/bin/npm /usr/local/bin/npm
-COPY --from=builder /usr/local/bin/npx /usr/local/bin/npx
 COPY --from=builder /usr/local/lib/node_modules /usr/local/lib/node_modules
+
+RUN rm -f /usr/local/bin/npm /usr/local/bin/npx \
+    && ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+    && node --version \
+    && npm --version \
+    && npx --version
 
 RUN useradd user -u 1000 -g 0 --no-create-home --home-dir /app/data
 
 COPY --from=builder --chown=1000:0 /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH"
+
+# Make npm/npx usable by the non-root runtime user when MCP stdio servers are
+# started with commands such as:
+#   npx -y @modelcontextprotocol/server-everything
+ENV HOME=/app/data
+ENV NPM_CONFIG_CACHE=/app/data/.npm
 
 # Pre-create LANGFLOW_CONFIG_DIR (the default location used by the docker_example
 # compose file) with the non-root user as owner. When the official compose mounts
@@ -136,7 +154,7 @@ ENV PATH="/app/.venv/bin:$PATH"
 # write secret_key, profile_pictures, etc. Without this, the volume is created
 # as root:root and Langflow crashes during startup with PermissionError on
 # /app/langflow/secret_key. See https://github.com/langflow-ai/langflow/issues/10437
-RUN mkdir -p /app/langflow /app/data \
+RUN mkdir -p /app/langflow /app/data /app/data/.npm \
     && chown -R 1000:0 /app/langflow /app/data \
     && chmod -R g+rwX /app/langflow /app/data
 
