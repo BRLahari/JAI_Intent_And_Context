@@ -141,7 +141,7 @@ export function FlowPageSlidingContainerContent({
 
   return (
     <div
-      className="h-full w-full muted shadow-lg flex flex-col relative z-[50] @container/chat-panel"
+      className="h-full w-full bg-muted shadow-lg flex flex-col relative z-[50] @container/chat-panel"
       role="presentation"
       onDragOver={dragOver}
       onDragEnter={dragEnter}
