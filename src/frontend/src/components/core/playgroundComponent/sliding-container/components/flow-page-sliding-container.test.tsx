@@ -7,10 +7,6 @@ jest.mock("@/customization/feature-flags", () => ({
   ENABLE_FILES_ON_PLAYGROUND: true,
 }));
 
-jest.mock("@/constants/playground-backgrounds", () => ({
-  PLAYGROUND_BACKGROUNDS: { main: "main-bg", sidebar: "sidebar-bg" },
-}));
-
 jest.mock("@/components/common/shadTooltipComponent", () => ({
   __esModule: true,
   default: ({ children }: { children: React.ReactNode }) => <>{children}</>,

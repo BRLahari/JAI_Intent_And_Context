@@ -17,8 +17,6 @@ import { Messages } from "../../chat-view/chat-messages";
 import { useChatHistory } from "../../chat-view/chat-messages/hooks/use-chat-history";
 import { useSessionManager } from "../../hooks/use-session-manager";
 
-import { PLAYGROUND_BACKGROUNDS } from "@/constants/playground-backgrounds";
-
 type FlowPageSlidingContainerContentProps = {
   isFullscreen: boolean;
   setIsFullscreen: (value: boolean) => void;
@@ -143,13 +141,7 @@ export function FlowPageSlidingContainerContent({
 
   return (
     <div
-      className="h-full w-full bg-background shadow-lg flex flex-col relative z-[50] @container/chat-panel overflow-hidden"
-      style={{
-        backgroundImage: `url(${PLAYGROUND_BACKGROUNDS.main})`,
-        backgroundSize: "cover",
-        backgroundPosition: "center",
-        backgroundRepeat: "no-repeat",
-      }}
+      className="h-full w-full muted shadow-lg flex flex-col relative z-[50] @container/chat-panel"
       role="presentation"
       onDragOver={dragOver}
       onDragEnter={dragEnter}
@@ -158,15 +150,7 @@ export function FlowPageSlidingContainerContent({
     >
       <div className="flex-1 flex overflow-hidden">
         <AnimatedConditional isOpen={sidebarOpen} width="236px">
-          <div
-            className="h-full overflow-y-auto border-r border-border w-218 bg-primary-foreground"
-            style={{
-              backgroundImage: `url(${PLAYGROUND_BACKGROUNDS.sidebar})`,
-              backgroundSize: "cover",
-              backgroundPosition: "center",
-              backgroundRepeat: "no-repeat",
-            }}
-          >
+          <div className="h-full overflow-y-auto border-r border-border w-218 bg-primary-foreground">
             <div className="p-4">
               <ChatSidebar
                 sessions={sessions}
