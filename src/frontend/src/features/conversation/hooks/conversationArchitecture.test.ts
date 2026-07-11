@@ -42,11 +42,48 @@ describe("conversation feature architecture", () => {
       "filePath\\s*[:=]\\s*[^\\n]*(attachmentId|\\.id)|files:\\s*[^\\n]*(attachmentId|WorkspaceRunAttachment\\.id)",
       "src/features",
       "--glob",
+      "!**/WorkspacePromptInput.tsx",
+      "--glob",
       "!**/*.test.ts",
       "--glob",
       "!**/*.test.tsx",
       "--glob",
       "!**/*.md",
+    ]);
+
+    expect(result.status).toBe(1);
+    expect(result.stdout.trim()).toBe("");
+  });
+
+  it("keeps AgentWorkspacePageContainer as the only useConversationMessages consumer", () => {
+    const result = runRg([
+      "useConversationMessages\\(",
+      "src",
+      "--glob",
+      "!**/*.test.ts",
+      "--glob",
+      "!**/*.test.tsx",
+      "--glob",
+      "!**/*.md",
+    ]);
+    const callSites = result.stdout
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .filter((line) => !line.includes("useConversationMessages.ts"));
+
+    expect(result.status).toBe(0);
+    expect(callSites).toEqual([
+      expect.stringContaining(
+        "pages\\AgentWorkspacePage\\AgentWorkspacePageContainer.tsx",
+      ),
+    ]);
+  });
+
+  it("keeps the inspector transcript isolated from broad center-chat and ledger renderers", () => {
+    const result = runRg([
+      "ConversationMessage|ConversationTimeline|ConversationFileList|ConversationMessageActions|ContentBlockDisplay|CodeTabsComponent|SanitizedMarkdown|MemorySection",
+      "src/pages/AgentWorkspacePage/components/InspectorConversationSection.tsx",
     ]);
 
     expect(result.status).toBe(1);

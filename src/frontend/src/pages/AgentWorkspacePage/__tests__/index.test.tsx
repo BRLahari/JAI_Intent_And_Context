@@ -1659,6 +1659,90 @@ describe("AgentWorkspacePage", () => {
     );
   });
 
+  it("renders selected-session conversation history in Memory from the page-owned conversation result", async () => {
+    setMockConversationMessages([
+      buildWorkspaceRunMessage({
+        id: "conversation-user-a",
+        sessionId: "persisted-1",
+        role: "user",
+        senderName: "Pat",
+        text: "Memory transcript user message",
+      }),
+      buildWorkspaceRunMessage({
+        id: "conversation-tool-a",
+        sessionId: "persisted-1",
+        role: "tool",
+        senderName: "tool",
+        text: "TOOL_SECRET_SHOULD_NOT_RENDER",
+      }),
+      buildWorkspaceRunMessage({
+        id: "conversation-assistant-a",
+        sessionId: "persisted-1",
+        role: "assistant",
+        senderName: "Revenue agent",
+        text: "Memory transcript assistant message",
+      }),
+    ]);
+
+    await setupPersistedWorkspaceSession();
+    const inspectorPanel = getInspectorPanel();
+
+    fireEvent.click(
+      within(inspectorPanel).getByRole("tab", { name: "Memory" }),
+    );
+
+    expect(
+      await within(inspectorPanel).findByText("Memory transcript user message"),
+    ).toBeVisible();
+    expect(
+      within(inspectorPanel).getByText("Memory transcript assistant message"),
+    ).toBeVisible();
+    expect(
+      within(inspectorPanel).queryByText("TOOL_SECRET_SHOULD_NOT_RENDER"),
+    ).not.toBeInTheDocument();
+    expect(mockConversationHookSelectedSessionIds).toContain("persisted-1");
+  });
+
+  it("removes the previous Memory transcript synchronously when the selected session changes", async () => {
+    setupSharedRunSelectionSessions();
+    setMockConversationMessages([
+      buildWorkspaceRunMessage({
+        id: "conversation-user-a",
+        sessionId: "persisted-a",
+        role: "user",
+        text: "Session A transcript secret",
+      }),
+      buildWorkspaceRunMessage({
+        id: "conversation-user-b",
+        sessionId: "persisted-b",
+        role: "user",
+        text: "Session B transcript text",
+      }),
+    ]);
+
+    render(<AgentWorkspacePage />);
+
+    await findSessionButton("Persisted run A");
+    const inspectorPanel = getInspectorPanel();
+    fireEvent.click(
+      within(inspectorPanel).getByRole("tab", { name: "Memory" }),
+    );
+    expect(
+      await within(inspectorPanel).findByText("Session A transcript secret"),
+    ).toBeVisible();
+
+    fireEvent.click(await findSessionButton("Persisted run B"));
+
+    await waitFor(() => {
+      expect(
+        within(inspectorPanel).queryByText("Session A transcript secret"),
+      ).not.toBeInTheDocument();
+    });
+    expect(
+      await within(inspectorPanel).findByText("Session B transcript text"),
+    ).toBeVisible();
+  });
+
   it("applies session rename events for non-selected sidebar sessions", async () => {
     setupSharedRunSelectionSessions();
 
