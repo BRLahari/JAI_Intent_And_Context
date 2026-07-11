@@ -1722,7 +1722,7 @@ describe("AgentWorkspacePage", () => {
 
     render(<AgentWorkspacePage />);
 
-    await findSessionButton("Persisted run A");
+    fireEvent.click(await findSessionButton("Persisted run A"));
     const inspectorPanel = getInspectorPanel();
     fireEvent.click(
       within(inspectorPanel).getByRole("tab", { name: "Memory" }),
@@ -3189,7 +3189,9 @@ describe("AgentWorkspacePage", () => {
       const { inspectorPanel } = selectInspectorTab("Memory");
 
       expectMainConversationPrimary(mainPanel);
-      await screen.findByText("memory_api_key = memory api value");
+      await within(inspectorPanel).findByText(
+        "No messages in this conversation yet.",
+      );
 
       clearWorkspaceStreamRefetchMocks();
       await emitWorkspaceStreamEvent(source, "memory.entry.created", {
@@ -3216,7 +3218,12 @@ describe("AgentWorkspacePage", () => {
       expectMainConversationPrimary(mainPanel);
       expectInspectorTabSelected(inspectorPanel, "Memory");
       expect(
-        screen.getByText("memory_api_key = memory api value"),
+        within(inspectorPanel).queryByText("memory_api_key = memory api value"),
+      ).not.toBeInTheDocument();
+      expect(
+        within(inspectorPanel).getByText(
+          "No messages in this conversation yet.",
+        ),
       ).toBeVisible();
     });
 
@@ -5141,15 +5148,7 @@ describe("AgentWorkspacePage", () => {
   });
 
   describe("Inspector actions", () => {
-    it("prevents duplicate memory rollback while pending and refreshes memory, detail, and mounted events after completion", async () => {
-      const rollbackDeferred = createDeferred<{
-        id: string;
-        rolledBack: boolean;
-      }>();
-      mockRollbackWorkspaceRunMemory.mockReturnValueOnce(
-        rollbackDeferred.promise,
-      );
-
+    it("keeps legacy memory ledger actions out of the conversation-first Memory tab", async () => {
       setMockConversationMessages([
         buildWorkspaceRunMessage({
           id: "message-persisted-conversation",
@@ -5165,231 +5164,29 @@ describe("AgentWorkspacePage", () => {
         within(inspectorPanel).getByRole("tab", { name: "Memory" }),
       );
 
-      await screen.findByText("memory_api_key = memory api value");
-      mockQueryClient.invalidateQueries.mockClear();
-      mockRefetchWorkspaceRunMemory.mockClear();
-      mockRefetchWorkspaceRunDetail.mockClear();
-      mockRefetchWorkspaceRunEvents.mockClear();
-      mockRollbackWorkspaceRunMemory.mockClear();
-
-      const rollbackButton = screen.getByRole("button", {
-        name: "Rollback memory row",
-      });
-      fireEvent.click(rollbackButton);
-
-      await waitFor(() => {
-        expect(mockRollbackWorkspaceRunMemory).toHaveBeenCalledWith({
-          runId: "run-persisted-1",
-          memoryEntryId: "memory-row-api",
-          reason: "User requested rollback from inspector",
-        });
-      });
-      expect(mockRollbackWorkspaceRunMemory).toHaveBeenCalledTimes(1);
-
-      await waitFor(() => {
-        expect(rollbackButton).toBeDisabled();
-        expect(rollbackButton).toHaveTextContent("Rolling back…");
-      });
-
-      fireEvent.click(rollbackButton);
-      expect(mockRollbackWorkspaceRunMemory).toHaveBeenCalledTimes(1);
-
-      await act(async () => {
-        rollbackDeferred.resolve({ id: "memory-row-api", rolledBack: true });
-        await rollbackDeferred.promise;
-      });
-
-      await waitFor(() => {
-        expect(rollbackButton).toBeEnabled();
-        expect(rollbackButton).toHaveTextContent("Rollback");
-      });
-
-      await waitFor(() => {
-        expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
-          queryKey: ["useGetWorkspaceRunMemory", "run-persisted-1"],
-        });
-        expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
-          queryKey: ["useGetWorkspaceRunDetail", "run-persisted-1"],
-        });
-        expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
-          queryKey: ["useGetWorkspaceRunEvents", "run-persisted-1"],
-        });
-        expect(mockRefetchWorkspaceRunMemory).toHaveBeenCalled();
-        expect(mockRefetchWorkspaceRunDetail).toHaveBeenCalled();
-        expect(mockRefetchWorkspaceRunEvents).toHaveBeenCalled();
-      });
-    });
-
-    it("keeps the memory ledger visible and renders a section action error when rollback fails", async () => {
-      mockRollbackWorkspaceRunMemory.mockRejectedValueOnce(
-        new Error("Rollback denied by policy"),
-      );
-
-      render(<AgentWorkspacePage />);
-
-      await bindDefaultSessionToWorkspaceRun();
-      const inspectorPanel = getInspectorPanel();
-      fireEvent.click(
-        within(inspectorPanel).getByRole("tab", { name: "Memory" }),
-      );
-
-      await screen.findByText("memory_api_key = memory api value");
-      fireEvent.click(
-        screen.getByRole("button", { name: "Rollback memory row" }),
-      );
-
       expect(
-        await screen.findByText("Rollback denied by policy"),
-      ).toBeInTheDocument();
+        await within(inspectorPanel).findByText(
+          "Persisted conversation content",
+        ),
+      ).toBeVisible();
       expect(
-        screen.getByText("memory_api_key = memory api value"),
-      ).toBeInTheDocument();
-      expect(mockSetErrorData).not.toHaveBeenCalledWith(
-        expect.objectContaining({ title: expect.stringContaining("memory") }),
-      );
-    });
-
-    it("prevents duplicate memory export while pending and downloads workspace-run-{runId}-memory.json after completion", async () => {
-      if (!("createObjectURL" in URL)) {
-        Object.defineProperty(URL, "createObjectURL", {
-          configurable: true,
-          value: jest.fn(),
-        });
-      }
-      if (!("revokeObjectURL" in URL)) {
-        Object.defineProperty(URL, "revokeObjectURL", {
-          configurable: true,
-          value: jest.fn(),
-        });
-      }
-      const exportDeferred = createDeferred<{
-        data: Blob;
-        headers: Record<string, unknown>;
-      }>();
-      mockExportWorkspaceRunMemory.mockReturnValueOnce(exportDeferred.promise);
-      const createObjectURL = jest
-        .spyOn(URL, "createObjectURL")
-        .mockReturnValue("blob:workspace-run-memory-export");
-      const revokeObjectURL = jest
-        .spyOn(URL, "revokeObjectURL")
-        .mockImplementation(() => undefined);
-      const clickAnchor = jest
-        .spyOn(HTMLAnchorElement.prototype, "click")
-        .mockImplementation(function (this: HTMLAnchorElement) {
-          capturedAnchorDownloads.push(this.download);
-        });
-
-      try {
-        render(<AgentWorkspacePage />);
-
-        await bindDefaultSessionToWorkspaceRun();
-        const inspectorPanel = getInspectorPanel();
-        fireEvent.click(
-          within(inspectorPanel).getByRole("tab", { name: "Memory" }),
-        );
-
-        await screen.findByText("memory_api_key = memory api value");
-        const exportButton = screen.getByRole("button", {
+        within(inspectorPanel).queryByText("memory_api_key = memory api value"),
+      ).not.toBeInTheDocument();
+      expect(
+        within(inspectorPanel).queryByRole("button", {
+          name: "Rollback memory row",
+        }),
+      ).not.toBeInTheDocument();
+      expect(
+        within(inspectorPanel).queryByRole("button", {
           name: "Export memory ledger",
-        });
-        fireEvent.click(exportButton);
-
-        await waitFor(() => {
-          expect(mockExportWorkspaceRunMemory).toHaveBeenCalledWith({
-            runId: "run-created-1",
-            format: "json",
-          });
-        });
-        expect(mockExportWorkspaceRunMemory).toHaveBeenCalledTimes(1);
-
-        await waitFor(() => {
-          expect(exportButton).toBeDisabled();
-          expect(exportButton).toHaveTextContent("Exporting…");
-        });
-
-        fireEvent.click(exportButton);
-        expect(mockExportWorkspaceRunMemory).toHaveBeenCalledTimes(1);
-
-        await act(async () => {
-          exportDeferred.resolve({
-            data: new Blob([JSON.stringify({ items: [] })], {
-              type: "application/json",
-            }),
-            headers: {},
-          });
-          await exportDeferred.promise;
-        });
-
-        await waitFor(() => {
-          expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob));
-          expect(clickAnchor).toHaveBeenCalled();
-          expect(revokeObjectURL).toHaveBeenCalledWith(
-            "blob:workspace-run-memory-export",
-          );
-        });
-        expect(mockExportWorkspaceRun).not.toHaveBeenCalled();
-        expect(capturedAnchorDownloads).toContain(
-          "workspace-run-run-created-1-memory.json",
-        );
-        expect(
-          screen.queryByText("Unable to export memory ledger."),
-        ).not.toBeInTheDocument();
-      } finally {
-        createObjectURL.mockRestore();
-        revokeObjectURL.mockRestore();
-        clickAnchor.mockRestore();
-      }
-    });
-
-    it("prevents duplicate memory export while pending and renders a section action error when the export rejects", async () => {
-      const exportDeferred = createDeferred<never>();
-      mockExportWorkspaceRunMemory.mockReturnValueOnce(exportDeferred.promise);
-
-      render(<AgentWorkspacePage />);
-
-      await bindDefaultSessionToWorkspaceRun();
-      const inspectorPanel = getInspectorPanel();
-      fireEvent.click(
-        within(inspectorPanel).getByRole("tab", { name: "Memory" }),
-      );
-
-      await screen.findByText("memory_api_key = memory api value");
-      const exportButton = screen.getByRole("button", {
-        name: "Export memory ledger",
-      });
-      fireEvent.click(exportButton);
-
-      await waitFor(() => {
-        expect(mockExportWorkspaceRunMemory).toHaveBeenCalledWith({
-          runId: "run-created-1",
-          format: "json",
-        });
-      });
-      expect(mockExportWorkspaceRunMemory).toHaveBeenCalledTimes(1);
-
-      await waitFor(() => {
-        expect(exportButton).toBeDisabled();
-        expect(exportButton).toHaveTextContent("Exporting…");
-      });
-
-      fireEvent.click(exportButton);
-      expect(mockExportWorkspaceRunMemory).toHaveBeenCalledTimes(1);
-
-      await act(async () => {
-        exportDeferred.reject(new Error("Memory export unavailable"));
-        await exportDeferred.promise.catch(() => undefined);
-      });
-
-      expect(
-        await screen.findByText("Memory export unavailable"),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByText("memory_api_key = memory api value"),
-      ).toBeInTheDocument();
+        }),
+      ).not.toBeInTheDocument();
+      expect(mockRollbackWorkspaceRunMemory).not.toHaveBeenCalled();
+      expect(mockExportWorkspaceRunMemory).not.toHaveBeenCalled();
       expect(mockExportWorkspaceRun).not.toHaveBeenCalled();
     });
   });
-
   describe("Inspector API-backed tabs", () => {
     it("disables console-specific trace, events, guardrails, and ops queries when the console is collapsed", async () => {
       render(<AgentWorkspacePage />);
@@ -5831,7 +5628,7 @@ describe("AgentWorkspacePage", () => {
         },
         {
           label: "Memory",
-          expectedCopy: "Run data will appear after first execution.",
+          expectedCopy: "No messages in this conversation yet.",
         },
         {
           label: "Ops",

@@ -82,7 +82,7 @@ describe("conversation feature architecture", () => {
 
   it("keeps the inspector transcript isolated from broad center-chat and ledger renderers", () => {
     const result = runRg([
-      "ConversationMessage|ConversationTimeline|ConversationFileList|ConversationMessageActions|ContentBlockDisplay|CodeTabsComponent|SanitizedMarkdown|MemorySection",
+      "@/features/conversation/components/ConversationMessage\\b|\\b(ConversationTimeline|ConversationFileList|ConversationMessageActions|ContentBlockDisplay|CodeTabsComponent|SanitizedMarkdown|MemorySection)\\b",
       "src/pages/AgentWorkspacePage/components/InspectorConversationSection.tsx",
     ]);
 

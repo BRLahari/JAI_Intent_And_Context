@@ -187,6 +187,8 @@ describe("normalizeInspectorConversation", () => {
       }),
     );
     expect(conversation?.messages[0]).not.toHaveProperty("timestamp");
-    expect(JSON.stringify(conversation)).not.toContain("not-a-real-backend-date");
+    expect(JSON.stringify(conversation)).not.toContain(
+      "not-a-real-backend-date",
+    );
   });
 });
