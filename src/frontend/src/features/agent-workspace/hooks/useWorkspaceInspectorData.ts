@@ -16,9 +16,11 @@ import {
 import type {
   AgentWorkspaceRun,
   ApprovalAction,
+  InspectorQuerySection,
   InspectorSectionMap,
   InspectorSessionState,
   KeyValueItem,
+  NormalizedInspectorConversation,
   NormalizedTraceDetail,
   NormalizedTraceRawEvent,
   NormalizedTraceSummary,
@@ -296,6 +298,7 @@ export type WorkspaceInspectorDataOptions = {
   isResolvingApproval: boolean;
   resolvingApprovalAction: ApprovalAction | null;
   memoryActionError: Error | string | null;
+  conversationSection?: InspectorQuerySection<NormalizedInspectorConversation>;
   isRollingBackMemory: boolean;
   rollingBackMemoryEntryId: string | null;
   isExportingMemory: boolean;
@@ -304,6 +307,7 @@ export type WorkspaceInspectorDataOptions = {
 
 export const useWorkspaceInspectorData = ({
   approvalActionError,
+  conversationSection,
   isExportingMemory,
   isResolvingApproval,
   isRollingBackMemory,
@@ -486,6 +490,11 @@ export const useWorkspaceInspectorData = ({
       isFetching: traceQuery.isFetching,
       error: asError(traceQuery.error),
       onRetry: () => void traceQuery.refetch(),
+    },
+    conversation: conversationSection ?? {
+      data: undefined,
+      isLoading: false,
+      error: null,
     },
     memory: {
       data: normalizedMemorySectionData,

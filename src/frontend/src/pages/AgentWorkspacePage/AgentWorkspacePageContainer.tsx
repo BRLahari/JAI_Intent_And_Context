@@ -24,6 +24,7 @@ import { useWorkspaceRunCache } from "@/features/agent-workspace/hooks/useWorksp
 import { useWorkspaceRunSelection } from "@/features/agent-workspace/hooks/useWorkspaceRunSelection";
 import { useWorkspaceSessions } from "@/features/agent-workspace/hooks/useWorkspaceSessions";
 import { useWorkspaceTraceConsoleData } from "@/features/agent-workspace/hooks/useWorkspaceTraceConsoleData";
+import { normalizeInspectorConversation } from "@/features/agent-workspace/normalizers/normalizeInspectorConversation";
 import {
   asRunStatus,
   buildWorkspaceRunShell,
@@ -384,6 +385,46 @@ export function AgentWorkspacePageContainer() {
         selectedConversationSessionId,
       ),
     [conversationMessagesQuery.messages, selectedConversationSessionId],
+  );
+  const inspectorConversationData = useMemo(
+    () =>
+      normalizeInspectorConversation({
+        activeSourceFlowId: sourceFlowId,
+        activeSessionId: selectedConversationSessionId,
+        resolvedSourceFlowId: conversationMessagesQuery.identity.sourceFlowId,
+        resolvedSessionId: conversationMessagesQuery.selectedSessionId,
+        messages: conversationMessagesQuery.messages,
+      }),
+    [
+      conversationMessagesQuery.identity.sourceFlowId,
+      conversationMessagesQuery.messages,
+      conversationMessagesQuery.selectedSessionId,
+      selectedConversationSessionId,
+      sourceFlowId,
+    ],
+  );
+  const inspectorConversationSection = useMemo(
+    () => ({
+      data: inspectorConversationData,
+      isLoading:
+        Boolean(selectedConversationSessionId) &&
+        conversationMessagesQuery.isLoading,
+      isFetching: conversationMessagesQuery.isFetching,
+      error:
+        conversationMessagesQuery.error instanceof Error ||
+        typeof conversationMessagesQuery.error === "string"
+          ? conversationMessagesQuery.error
+          : null,
+      onRetry: () => void conversationMessagesQuery.refetch(),
+    }),
+    [
+      conversationMessagesQuery.error,
+      conversationMessagesQuery.isFetching,
+      conversationMessagesQuery.isLoading,
+      conversationMessagesQuery.refetch,
+      inspectorConversationData,
+      selectedConversationSessionId,
+    ],
   );
 
   const usageWindowQuery = useGetWorkspaceUserUsageWindow(
@@ -1219,6 +1260,7 @@ export function AgentWorkspacePageContainer() {
     isWorkspaceRunDetailLoading,
     workspaceRunDetailError,
     refetchWorkspaceRunDetail,
+    conversationSection: inspectorConversationSection,
     approvalActionError,
     isResolvingApproval,
     resolvingApprovalAction,

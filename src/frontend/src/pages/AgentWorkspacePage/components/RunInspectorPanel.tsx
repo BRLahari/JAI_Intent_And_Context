@@ -13,6 +13,7 @@ import { BlockedSection } from "./BlockedSection";
 import { CurrentRunSection } from "./CurrentRunSection";
 import { EvidenceSection } from "./EvidenceSection";
 import { GuardrailsSection } from "./GuardrailsSection";
+import { InspectorConversationSection } from "./InspectorConversationSection";
 import {
   InspectorLocalShellState,
   InspectorNoSessionState,
@@ -24,7 +25,6 @@ import {
   getInspectorTabId,
   InspectorTabs,
 } from "./InspectorTabs";
-import { MemorySection } from "./MemorySection";
 import { OpsSection } from "./OpsSection";
 import { ToolChoiceCard } from "./ToolChoiceCard";
 import { TraceSummarySection } from "./TraceSummarySection";
@@ -142,12 +142,15 @@ export function RunInspectorPanel({
 
     if (activeTab === "memory") {
       return (
-        <MemorySection
-          section={sections.memory}
+        <InspectorConversationSection
+          section={
+            sections.conversation ?? {
+              data: undefined,
+              isLoading: false,
+              error: null,
+            }
+          }
           theme={theme}
-          actionState={actionState?.memory}
-          onRollbackMemoryRow={actions?.memory?.onRollback}
-          onExportMemoryLedger={actions?.memory?.onExport}
           sessionState={sessionState}
         />
       );
@@ -174,7 +177,13 @@ export function RunInspectorPanel({
     }
 
     if (activeTab === "evidence") {
-      return <EvidenceSection section={sections.evidence} theme={theme} fallbackRun={run} />;
+      return (
+        <EvidenceSection
+          section={sections.evidence}
+          theme={theme}
+          fallbackRun={run}
+        />
+      );
     }
 
     if (activeTab === "trace") {
