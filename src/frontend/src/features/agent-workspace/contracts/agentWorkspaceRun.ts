@@ -201,6 +201,23 @@ export type NormalizedMemory = {
   safetySummary: NormalizedMemorySafetySummaryItem[];
 };
 
+export type InspectorConversationStatus = "complete" | "streaming" | "failed";
+
+export type InspectorConversationRole = "user" | "assistant";
+
+export type InspectorConversationMessage = {
+  role: InspectorConversationRole;
+  senderLabel: "You" | "Assistant";
+  body: string[];
+  timestamp?: string;
+  status: InspectorConversationStatus;
+  attachmentNames: string[];
+};
+
+export type NormalizedInspectorConversation = {
+  messages: InspectorConversationMessage[];
+};
+
 export type OpsEvalMetric = {
   id: string;
   name: string;
@@ -439,6 +456,7 @@ export type InspectorSectionMap = {
   trace: InspectorQuerySection<InspectorTraceSectionData>;
   traceSummary?: InspectorQuerySection<NormalizedTraceSummary>;
   traceDetail?: InspectorQuerySection<NormalizedTraceDetail>;
+  conversation?: InspectorQuerySection<NormalizedInspectorConversation>;
   memory: InspectorQuerySection<NormalizedMemory>;
   ops: InspectorQuerySection<NormalizedOps>;
 };
