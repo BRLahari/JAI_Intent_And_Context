@@ -1134,6 +1134,22 @@ const selectInspectorTab = (tabName: string) => {
   return { inspectorPanel, tab };
 };
 
+/**
+ * The Trace tab opens on the plain-language summary. Assertions about raw
+ * event rows have to switch to the Technical view first.
+ */
+const selectTechnicalTraceView = (inspectorPanel: HTMLElement) => {
+  fireEvent.click(
+    within(inspectorPanel).getByRole("button", { name: "Technical" }),
+  );
+};
+
+const selectInspectorTraceTechnicalView = () => {
+  const { inspectorPanel, tab } = selectInspectorTab("Trace");
+  selectTechnicalTraceView(inspectorPanel);
+  return { inspectorPanel, tab };
+};
+
 const expectInspectorTabSelected = (
   inspectorPanel: HTMLElement,
   tabName: string,
@@ -3232,7 +3248,7 @@ describe("AgentWorkspacePage", () => {
 
       const mainPanel = await bindDefaultSessionToWorkspaceRun();
       const source = await getActiveMockEventSource();
-      const { inspectorPanel } = selectInspectorTab("Trace");
+      const { inspectorPanel } = selectInspectorTraceTechnicalView();
       expectMainConversationPrimary(mainPanel);
       expect(
         within(inspectorPanel).getByText("Trace API summary"),
@@ -3301,7 +3317,7 @@ describe("AgentWorkspacePage", () => {
 
       const mainPanel = screen.getByTestId("workspace-run-detail");
       const source = await getActiveMockEventSource();
-      const { inspectorPanel } = selectInspectorTab("Trace");
+      const { inspectorPanel } = selectInspectorTraceTechnicalView();
       expectMainConversationPrimary(mainPanel);
       expect(
         within(mainPanel).getByText("Persisted conversation content"),
@@ -4538,7 +4554,7 @@ describe("AgentWorkspacePage", () => {
     render(<AgentWorkspacePage />);
 
     await bindDefaultSessionToWorkspaceRun();
-    const { inspectorPanel } = selectInspectorTab("Trace");
+    const { inspectorPanel } = selectInspectorTraceTechnicalView();
 
     await waitFor(() => {
       expect(
@@ -4579,7 +4595,7 @@ describe("AgentWorkspacePage", () => {
     render(<AgentWorkspacePage />);
 
     await bindDefaultSessionToWorkspaceRun();
-    const { inspectorPanel } = selectInspectorTab("Trace");
+    const { inspectorPanel } = selectInspectorTraceTechnicalView();
 
     await waitFor(() => {
       expect(
@@ -4651,7 +4667,7 @@ describe("AgentWorkspacePage", () => {
     render(<AgentWorkspacePage />);
 
     await bindDefaultSessionToWorkspaceRun();
-    const { inspectorPanel } = selectInspectorTab("Trace");
+    const { inspectorPanel } = selectInspectorTraceTechnicalView();
 
     await waitFor(() => {
       expect(
@@ -4712,7 +4728,7 @@ describe("AgentWorkspacePage", () => {
     render(<AgentWorkspacePage />);
 
     await bindDefaultSessionToWorkspaceRun();
-    const { inspectorPanel } = selectInspectorTab("Trace");
+    const { inspectorPanel } = selectInspectorTraceTechnicalView();
 
     await waitFor(() => {
       expect(
@@ -4764,7 +4780,7 @@ describe("AgentWorkspacePage", () => {
     render(<AgentWorkspacePage />);
 
     await bindDefaultSessionToWorkspaceRun();
-    const { inspectorPanel } = selectInspectorTab("Trace");
+    const { inspectorPanel } = selectInspectorTraceTechnicalView();
 
     await waitFor(() => {
       expect(
@@ -4823,7 +4839,7 @@ describe("AgentWorkspacePage", () => {
     render(<AgentWorkspacePage />);
 
     await bindDefaultSessionToWorkspaceRun();
-    const { inspectorPanel } = selectInspectorTab("Trace");
+    const { inspectorPanel } = selectInspectorTraceTechnicalView();
 
     await waitFor(() => {
       expect(
@@ -4861,7 +4877,7 @@ describe("AgentWorkspacePage", () => {
     render(<AgentWorkspacePage />);
 
     await bindDefaultSessionToWorkspaceRun();
-    const { inspectorPanel } = selectInspectorTab("Trace");
+    const { inspectorPanel } = selectInspectorTraceTechnicalView();
 
     await waitFor(() => {
       expect(
@@ -4915,7 +4931,7 @@ describe("AgentWorkspacePage", () => {
     render(<AgentWorkspacePage />);
 
     await bindDefaultSessionToWorkspaceRun();
-    const { inspectorPanel } = selectInspectorTab("Trace");
+    const { inspectorPanel } = selectInspectorTraceTechnicalView();
 
     await waitFor(() => {
       expect(
@@ -4981,7 +4997,7 @@ describe("AgentWorkspacePage", () => {
     render(<AgentWorkspacePage />);
 
     await bindDefaultSessionToWorkspaceRun();
-    const { inspectorPanel } = selectInspectorTab("Trace");
+    const { inspectorPanel } = selectInspectorTraceTechnicalView();
 
     await waitFor(() => {
       expect(

@@ -238,6 +238,12 @@ export type TraceTimelineItem = {
   time: string;
   title: string;
   detail: string;
+  /** Raw backend fields preserved so the plain-language activity view can classify events. */
+  eventType?: string;
+  actor?: string;
+  status?: string;
+  level?: string;
+  sequence?: number;
 };
 export type KeyValueItem = {
   id: string;

@@ -130,6 +130,11 @@ const mapWorkspaceTraceSummaryTimelineItem = (
     time,
     title,
     detail,
+    eventType: asDisplayString(item.eventType ?? item.event_type),
+    actor: asDisplayString(item.actor),
+    status: asDisplayString(item.status),
+    level: asDisplayString(item.level),
+    sequence: typeof item.sequence === "number" ? item.sequence : undefined,
   };
 };
 
@@ -191,6 +196,8 @@ const mapTraceEventToTimelineItem = (
   time: asDisplayString(event.timestamp) ?? "",
   title: asDisplayString(event.laneId) ?? "",
   detail: asDisplayString(event.message) ?? "",
+  eventType: asDisplayString(event.laneId),
+  level: asDisplayString(event.level),
 });
 
 const normalizeTraceInspector = ({
