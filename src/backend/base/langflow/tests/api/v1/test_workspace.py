@@ -1756,7 +1756,9 @@ async def test_stream_workspace_run_message_agent_steps_payload_stays_trace_only
         def __init__(self):
             self.queue = asyncio.Queue()
             self.queue.put_nowait(("event-1", json.dumps(agent_steps_payload).encode("utf-8"), 0.0))
-            self.queue.put_nowait(("event-2", json.dumps({"event": "build_end", "data": {}}).encode("utf-8"), 0.0))
+            # "end" is the graph-level terminal event. This fixture previously sent "build_end",
+            # which is component-as-tool scoped and no longer terminates the workspace stream.
+            self.queue.put_nowait(("event-2", json.dumps({"event": "end", "data": {}}).encode("utf-8"), 0.0))
             self.queue_manager = FakeQueueEventManager()
 
         def get_queue_data(self, _job_id):

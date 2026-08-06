@@ -169,6 +169,41 @@ The build stream has two watchdog windows:
 
 Flow output mapping is intentionally conservative. `end_vertex` identifies the terminal graph vertex whose output should become assistant-visible content, while `build_data` carries the sanitized build result payload. The runtime maps `end_vertex` to `build_data` only when the vertex exists in the saved graph and the mapped output is a safe, user-visible assistant message or text value. It must not promote arbitrary component internals, hidden outputs, tool input/output payloads, raw SQL, prompts, binary/file payloads, secrets, credentials, tokens, API keys, or reasoning traces into the conversation. If mapping fails or maps only to hidden/empty content, the no-visible-assistant-output guard fails the run rather than fabricating an answer.
 
+### Evidence freshness is server-derived
+
+The Evidence inspector labels its freshness panel "Server-provided freshness for each source", so the server is responsible for supplying it. No component passes `freshness` today — `emit_evidence_source(...)` accepts `confidence` and `freshness`, but neither the SQL nor the Knowledge Base emitter sets them — so `get_run_evidence` derives freshness rather than leaving the panel empty.
+
+Derivation happens at **response** time, not write time. An evidence row is written the moment a component reads its source, so `WorkspaceEvidenceSource.created_at` is the as-of time of the data behind the answer. Computing relative to *now* means a run reopened a week later correctly reports as stale, and no stored value ever needs backfilling. The stored `freshness` column stays untouched.
+
+`_derive_evidence_freshness_display(created_at)` returns `(label, score, status)`:
+
+- **label** reuses `_format_time_label`, the same compact format the rest of the workspace shows (`now`, `5m`, `3h`, `2d`).
+- **score** is the 0-100 scale the inspector's freshness bar expects, decaying linearly to zero across `_EVIDENCE_FRESHNESS_STALE_AFTER_SECONDS`.
+- **status** is `fresh` within the hour, `aging` within the day, `stale` beyond it. `stale` is deliberately one of the values `STALE_FRESHNESS_STATUSES` in `inspectorTabDots.ts` matches, which is what makes the Evidence stale warning dot reachable — before this it could never fire.
+
+Precedence and placement:
+
+- A component-supplied `freshness` always wins; derivation only fills the gap. Same for `freshnessScore` / `freshnessStatus`, which are merged into source metadata with `setdefault`.
+- `freshnessscore` and `freshnessstatus` are in `_SAFE_EVIDENCE_METADATA_KEYS` and `_CANONICAL_RUNTIME_METADATA_KEYS`, so a component that does supply them survives sanitization and reaches the client in the exact camelCase the inspector reads.
+- Run-level `freshness` summarizes with the **oldest** source, so a run is never reported as fresher than the stalest evidence behind it. Run-level status lands on `summary.freshnessStatus`, which is where the inspector reads it.
+- A run with no evidence sources derives nothing: `freshness` stays `null` and `summary` stays `{}`.
+
+`confidence` is intentionally **not** derived. Unlike freshness it has no measurable definition for a deterministic source read, and nothing consumes it beyond rendering a percentage — the Evidence warning dot rules in `inspectorTabDots.ts` key only on empty sources and freshness status, with no confidence threshold anywhere. It stays `null` until the semantics are defined.
+
+Tests: `test_get_run_evidence_derives_freshness_when_component_supplies_none` and `test_get_run_evidence_preserves_component_supplied_freshness` in `src/backend/base/langflow/tests/services/workspace/test_service.py`. Assertions about *recorded* evidence metadata should filter the derived keys (`_recorded_evidence_metadata`) so they stay strict about sanitization without pinning time-dependent values.
+
+### Terminal build events: `end` is graph-scoped, `build_end` is component-scoped
+
+Only the graph-level `end` event terminates the workspace build stream. `end` is emitted once per graph build by `langflow/api/build.py` (`event_manager.on_end(...)`) when the whole build finishes.
+
+`build_end` is **not** a graph terminal event. Its only emitters in the codebase are the two `finally:` blocks of the component-as-tool wrapper in `lfx/base/tools/component_tool.py`, which bracket every tool invocation with `on_build_start` / `on_build_end` and carry `{"id": <component id>}`. A single graph build therefore emits one `build_end` per component-as-tool call, all of them well before the build ends.
+
+The workspace stream reducer must key its terminal handling and `build_end_seen` state on `end` alone. Both of these live in `langflow/services/workspace/service.py`: the build-event dispatch in `_workspace_envelopes_from_build_queue`, and `_update_build_stream_state_for_envelope`.
+
+Regression this guards against: while `build_end` was treated as terminal, the stream broke out of its consume loop and finalized the run the instant an agent called its first tool. The agent's tokens, its non-empty assistant `add_message`, and the remaining `end_vertex` events all arrived after the consumer had stopped, so the no-visible-assistant-output guard fired and marked the run `FAILED` with `reason="no_visible_assistant_response"` — even though the backing graph job went on to complete successfully and persist the full assistant answer. Read paths (`/messages`, `/evidence`) still returned the answer, so the run looked failed and empty live but correct after a reload. This affected **every** tool-calling agent flow; tool-free flows never emit `build_end` and were unaffected.
+
+Covered by `test_stream_workspace_run_message_component_tool_build_end_does_not_terminate_stream` in `src/backend/tests/unit/api/v1/test_workspace.py`. Test fixtures that need to terminate a workspace stream must enqueue `{"event": "end"}`, not `{"event": "build_end"}`.
+
 Diagnostics and support tooling must use the canonical persisted run UUID from `WorkspaceRun.id` and workspace API routes. `RUN-*` values are display labels only; they are not stable lookup keys, authorization keys, or diagnostics identifiers.
 
 ## Rolling-window user usage summary

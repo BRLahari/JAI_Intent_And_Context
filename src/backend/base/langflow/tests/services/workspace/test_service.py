@@ -3805,9 +3805,19 @@ async def test_run_trace_guardrails_evidence_and_scope_read_methods(db: AsyncSes
     assert guardrails.summary == {"passed": 0, "total": 1, "status": "warning"}
     assert [check.name for check in guardrails.checks] == ["PII"]
     assert [event.message for event in guardrails.events] == ["PII"]
-    assert evidence.summary == {"status": "ready"}
+    assert _recorded_evidence_metadata(evidence.summary) == {"status": "ready"}
     assert [source.name for source in evidence.sources] == ["Policy"]
     assert [(scope.scope, scope.tenant_id, scope.run_count) for scope in scopes.items] == [("billing", "tenant-1", 1)]
+
+
+# The evidence response builder layers server-derived display fields on top of what a component
+# actually recorded. Assertions about recorded content filter these out, so they stay strict about
+# sanitization/redaction without pinning time-dependent derived values.
+_DERIVED_EVIDENCE_METADATA_KEYS = {"freshnessScore", "freshnessStatus"}
+
+
+def _recorded_evidence_metadata(metadata: dict) -> dict:
+    return {key: value for key, value in metadata.items() if key not in _DERIVED_EVIDENCE_METADATA_KEYS}
 
 
 @pytest.mark.asyncio
@@ -3837,8 +3847,8 @@ async def test_get_run_evidence_redacts_restricted_source_names(db: AsyncSession
 
     assert [source.name for source in evidence.evidence_sources] == ["Public policy", "[REDACTED]"]
     assert [source.name_redacted for source in evidence.evidence_sources] == [False, True]
-    assert evidence.evidence_sources[0].metadata_ == {"documentId": "doc-1"}
-    assert evidence.evidence_sources[1].metadata_ == {"documentId": "doc-2"}
+    assert _recorded_evidence_metadata(evidence.evidence_sources[0].metadata_) == {"documentId": "doc-1"}
+    assert _recorded_evidence_metadata(evidence.evidence_sources[1].metadata_) == {"documentId": "doc-2"}
     assert evidence.confidence == 0.95
     assert [source.confidence for source in evidence.evidence_sources] == [0.95, 0.5]
     assert [source.freshness for source in evidence.evidence_sources] == ["fresh", "stale"]
@@ -3858,6 +3868,70 @@ async def test_get_run_evidence_empty_state_returns_arrays_and_freshness(
     assert evidence.confidence is None
     assert evidence.freshness is None
     assert evidence.model_dump(mode="json", by_alias=True)["evidenceSources"] == []
+
+
+@pytest.mark.asyncio
+async def test_get_run_evidence_derives_freshness_when_component_supplies_none(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    """Freshness is derived server-side from when the source was recorded.
+
+    The inspector panel is labelled "Server-provided freshness for each source", and its stale
+    warning dot matches on `freshnessStatus`. No component passes freshness today, so a source
+    recorded without one must still come back with a label, a 0-100 bar score, and a status --
+    otherwise both the panel and the warning dot are permanently dead.
+    """
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Derived freshness")
+    db.add(
+        WorkspaceEvidenceSource(
+            run_id=run.id,
+            name="analytics.vw_reorder_candidates",
+            source_type="table",
+            metadata_json={"queryHash": "abc123"},
+        )
+    )
+    await db.commit()
+
+    evidence = await WorkspaceRunService.get_run_evidence(db, user, run.id)
+
+    source = evidence.evidence_sources[0]
+    assert source.freshness == "now"
+    assert source.metadata_["freshnessScore"] == 100.0
+    assert source.metadata_["freshnessStatus"] == "fresh"
+    # Recorded metadata survives alongside the derived fields.
+    assert _recorded_evidence_metadata(source.metadata_) == {"queryHash": "abc123"}
+    # Top level mirrors the per-source values so the summary cards populate.
+    assert evidence.freshness == "now"
+    assert evidence.summary["freshnessStatus"] == "fresh"
+    # Confidence is deliberately left alone; it has no server-derivable meaning.
+    assert evidence.confidence is None
+
+
+@pytest.mark.asyncio
+async def test_get_run_evidence_preserves_component_supplied_freshness(
+    db: AsyncSession, user: User, flow: Flow
+) -> None:
+    """A component-supplied freshness value wins over the derived one, metadata included."""
+    run = await _create_run(db, flow_id=flow.id, created_by=user.id, title="Supplied freshness")
+    db.add(
+        WorkspaceEvidenceSource(
+            run_id=run.id,
+            name="Quarterly report",
+            source_type="document",
+            freshness="2026-01-01",
+            metadata_json={"freshnessScore": 42.0, "freshnessStatus": "stale"},
+        )
+    )
+    await db.commit()
+
+    evidence = await WorkspaceRunService.get_run_evidence(db, user, run.id)
+
+    source = evidence.evidence_sources[0]
+    assert source.freshness == "2026-01-01"
+    # Also covers the sanitizer allowlist: component-supplied freshness metadata must not be dropped.
+    assert source.metadata_["freshnessScore"] == 42.0
+    assert source.metadata_["freshnessStatus"] == "stale"
+    assert evidence.freshness == "2026-01-01"
 
 
 @pytest.mark.asyncio
@@ -5439,8 +5513,8 @@ async def test_recorded_evidence_sources_order_redact_and_emit_events(db: AsyncS
         ("document", "Second document", False),
         ("document", "[REDACTED]", True),
     ]
-    assert evidence.sources[1].metadata_ == {"sequence": 2, "documentId": "doc-2"}
-    assert evidence.sources[2].metadata_ == {"sequence": 3}
+    assert _recorded_evidence_metadata(evidence.sources[1].metadata_) == {"sequence": 2, "documentId": "doc-2"}
+    assert _recorded_evidence_metadata(evidence.sources[2].metadata_) == {"sequence": 3}
     assert [event.event_type for event in run_events] == [
         "evidence.source.created",
         "evidence.source.created",

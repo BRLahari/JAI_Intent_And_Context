@@ -157,6 +157,40 @@ class TestSQLComponent(ComponentTestBaseWithoutClient):
 
         assert _first_table_name(query) == "public.employees"
 
+    def test_table_names_records_every_source_a_query_reads(self):
+        """Evidence must name every table an answer drew on, not just the first in the text.
+
+        Regression: matching only the first `FROM` mis-reported the source whenever a correlated
+        subquery appeared before the outer `FROM`. A catalog query recorded
+        `information_schema.columns` while the answer actually came from `information_schema.tables`
+        -- not merely incomplete, but naming a table that was not the source.
+        """
+        from lfx.components.data_source.sql_executor import _table_names
+
+        subquery_before_from = """
+            SELECT t.table_name,
+                   (SELECT COUNT(*) FROM information_schema.columns c
+                     WHERE c.table_name = t.table_name) AS column_count
+            FROM information_schema.tables t
+        """
+        assert _table_names(subquery_before_from) == [
+            "information_schema.columns",
+            "information_schema.tables",
+        ]
+
+        assert _table_names("SELECT * FROM orders o LEFT JOIN items i ON 1=1 JOIN suppliers s ON 1=1") == [
+            "orders",
+            "items",
+            "suppliers",
+        ]
+        # Repeated references collapse to one source, case-insensitively.
+        assert _table_names("SELECT * FROM t1 JOIN T1 ON 1=1") == ["t1"]
+        # Set-returning functions are not tables, and an expression-only select reads nothing.
+        assert _table_names("SELECT * FROM generate_series(1, 10)") == []
+        assert _table_names("SELECT 1") == []
+        # Literals and comments still cannot inject a source name.
+        assert _table_names("SELECT 'copied from nowhere' AS note FROM real_table") == ["real_table"]
+
     def test_sql_component_emits_sanitized_evidence_with_workspace_context(
         self, component_class: type[SQLComponent], default_kwargs
     ):

@@ -162,7 +162,7 @@ const WORKSPACE_TAB_NAMES = [
 const INSPECTOR_CONTENT_BY_TAB: Record<WorkspaceTab, RegExp> = {
   overview: /current run/i,
   guardrails: /policy & guardrail center/i,
-  evidence: /provenance summary/i,
+  evidence: /where this answer came from/i,
   trace: /trace · stage timeline/i,
   memory: /memory ledger/i,
   ops: /eval health/i,

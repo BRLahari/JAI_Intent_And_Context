@@ -272,6 +272,11 @@ _PUBLIC_EVIDENCE_SOURCE_TYPES = {
     "database",
 }
 _EVIDENCE_REDACTED_NAME = "[REDACTED]"
+# Evidence freshness thresholds, in seconds. A source reads as "fresh" within the hour, "aging"
+# within the day, and "stale" beyond it. "stale" is one of the statuses the inspector's warning
+# dot treats as needing attention (STALE_FRESHNESS_STATUSES in inspectorTabDots.ts).
+_EVIDENCE_FRESHNESS_AGING_AFTER_SECONDS = 60 * 60
+_EVIDENCE_FRESHNESS_STALE_AFTER_SECONDS = 24 * 60 * 60
 _SAFE_EVIDENCE_METADATA_KEYS = {
     "documentid",
     "sourceid",
@@ -302,6 +307,11 @@ _SAFE_EVIDENCE_METADATA_KEYS = {
     "table",
     "queryhash",
     "rowsscanned",
+    # Derived display values for the inspector's freshness bar and stale warning dot. Both are
+    # computed from timestamps, carry no source content, and must survive sanitization when a
+    # component supplies them directly rather than letting the server derive them.
+    "freshnessscore",
+    "freshnessstatus",
 }
 _WORKSPACE_POLICIES_GENERATE_ERROR = (
     "Policies Generate mode is not supported in Agent Workspace runtime. "
@@ -359,6 +369,9 @@ _CANONICAL_RUNTIME_METADATA_KEYS = {
     "workspacesessionid": "workspaceSessionId",
     "sourceflowid": "sourceFlowId",
     "source": "source",
+    # The evidence inspector reads these exact camelCase keys off source metadata.
+    "freshnessscore": "freshnessScore",
+    "freshnessstatus": "freshnessStatus",
 }
 _SENSITIVE_EVIDENCE_SOURCE_NAME_KEYS = {
     "secret",
@@ -3726,6 +3739,23 @@ class WorkspaceRunService:
     @staticmethod
     def _build_evidence_source_item(current_user: User, source: WorkspaceEvidenceSource) -> WorkspaceEvidenceSourceItem:
         name_is_visible = WorkspaceRunService._can_view_evidence_source_name(current_user, source)
+        metadata = WorkspaceRunService._canonical_runtime_metadata(
+            WorkspaceRunService._safe_evidence_metadata(
+                source.metadata_json,
+                include_source_identifiers=name_is_visible,
+            )
+        )
+        freshness = source.freshness
+        derived = WorkspaceRunService._derive_evidence_freshness_display(source.created_at)
+        if derived is not None:
+            derived_label, derived_score, derived_status = derived
+            # A component-supplied value always wins. Derivation only fills the gap so the
+            # inspector's "Server-provided freshness for each source" panel is never empty, and so
+            # the stale warning dot -- which matches on freshnessStatus -- becomes reachable.
+            if not freshness:
+                freshness = derived_label
+            metadata.setdefault("freshnessScore", derived_score)
+            metadata.setdefault("freshnessStatus", derived_status)
         return WorkspaceEvidenceSourceItem(
             id=source.id,
             run_id=source.run_id,
@@ -3733,13 +3763,8 @@ class WorkspaceRunService:
             name_redacted=not name_is_visible,
             source_type=source.source_type,
             confidence=source.confidence,
-            freshness=source.freshness,
-            metadata=WorkspaceRunService._canonical_runtime_metadata(
-                WorkspaceRunService._safe_evidence_metadata(
-                    source.metadata_json,
-                    include_source_identifiers=name_is_visible,
-                )
-            ),
+            freshness=freshness,
+            metadata=metadata,
             created_at=source.created_at,
         )
 
@@ -3757,11 +3782,62 @@ class WorkspaceRunService:
         )
 
     @staticmethod
+    def _derive_evidence_freshness_display(created_at: datetime | None) -> tuple[str, float, str] | None:
+        """Derive display freshness for one evidence source from when it was recorded.
+
+        An evidence row is written at the moment a component reads its source, so the row's
+        `created_at` is the as-of time of the data behind the answer. Freshness is therefore
+        computed relative to *now* rather than stored at write time: a run reopened a week later
+        correctly reports as stale, and the value never has to be backfilled.
+
+        Returns `(label, score, status)`. `label` reuses the same compact relative format the rest
+        of the workspace shows ("now", "5m", "3h", "2d"); `score` is the 0-100 scale the inspector
+        freshness bar expects; `status` uses the vocabulary the stale warning dot matches.
+        """
+        if created_at is None:
+            return None
+        elapsed = datetime.now(timezone.utc) - WorkspaceRunService._normalize_datetime(created_at)
+        age_seconds = max(0, int(elapsed.total_seconds()))
+        label = WorkspaceRunService._format_time_label(created_at)
+        score = round(max(0.0, 1 - age_seconds / _EVIDENCE_FRESHNESS_STALE_AFTER_SECONDS) * 100, 1)
+        if age_seconds >= _EVIDENCE_FRESHNESS_STALE_AFTER_SECONDS:
+            status = "stale"
+        elif age_seconds >= _EVIDENCE_FRESHNESS_AGING_AFTER_SECONDS:
+            status = "aging"
+        else:
+            status = "fresh"
+        return label, score, status
+
+    @staticmethod
+    def _derive_evidence_freshness_status(sources: list[WorkspaceEvidenceSource]) -> str | None:
+        """Return the worst freshness status across sources; a run is only as fresh as its stalest."""
+        ranked = {"fresh": 0, "aging": 1, "stale": 2}
+        worst: str | None = None
+        for source in sources:
+            derived = WorkspaceRunService._derive_evidence_freshness_display(source.created_at)
+            if derived is None:
+                continue
+            status = derived[2]
+            if worst is None or ranked[status] > ranked[worst]:
+                worst = status
+        return worst
+
+    @staticmethod
     def _derive_evidence_freshness(sources: list[WorkspaceEvidenceSource]) -> str | None:
         for source in sources:
             if source.freshness:
                 return source.freshness
-        return None
+        # No component supplied a freshness value. Summarize with the oldest source so the run is
+        # never reported as fresher than the stalest evidence behind it.
+        oldest = min(
+            (source for source in sources if source.created_at is not None),
+            key=lambda source: WorkspaceRunService._normalize_datetime(source.created_at),
+            default=None,
+        )
+        if oldest is None:
+            return None
+        derived = WorkspaceRunService._derive_evidence_freshness_display(oldest.created_at)
+        return derived[0] if derived is not None else None
 
     @staticmethod
     def _derive_evidence_confidence(sources: list[WorkspaceEvidenceSource]) -> float | None:
@@ -3812,8 +3888,14 @@ class WorkspaceRunService:
         )
         sources.sort(key=WorkspaceRunService._evidence_source_sort_key)
         evidence_sources = [WorkspaceRunService._build_evidence_source_item(current_user, source) for source in sources]
+        summary = WorkspaceRunService._metadata_dict(run.metadata_json, "evidence")
+        # The inspector reads the run-level freshness status off summary.freshnessStatus. Only add
+        # it when sources exist, so an evidence-free run keeps returning an empty summary.
+        summary_freshness_status = WorkspaceRunService._derive_evidence_freshness_status(sources)
+        if summary_freshness_status is not None:
+            summary.setdefault("freshnessStatus", summary_freshness_status)
         return WorkspaceRunEvidenceResponse(
-            summary=WorkspaceRunService._metadata_dict(run.metadata_json, "evidence"),
+            summary=summary,
             evidence_sources=evidence_sources,
             sources=evidence_sources,
             confidence=WorkspaceRunService._derive_evidence_confidence(sources),
@@ -6957,7 +7039,21 @@ class WorkspaceRunService:
                     ):
                         yield envelope
                     break
-                elif event_type in {"end", "build_end"}:
+                # Only the graph-level "end" event terminates the workspace stream.
+                #
+                # "build_end" is NOT graph-scoped: it is emitted exclusively by the
+                # component-as-tool wrapper (lfx/base/tools/component_tool.py) in a `finally:`
+                # block after each tool invocation, carrying {"id": <component id>}. Treating it
+                # as terminal ended the stream the instant an agent called its first tool, which
+                # broke this branch out of the loop and finalized the run while the graph was
+                # still running -- the agent's tokens, its non-empty add_message, and the
+                # remaining end_vertex events all arrived after nobody was listening. The run was
+                # then marked FAILED with "no_visible_assistant_response" even though the build
+                # went on to complete successfully and persist the full assistant answer.
+                #
+                # This affected every tool-calling agent flow; tool-free flows never emit
+                # "build_end" and so never hit it.
+                elif event_type == "end":
                     state.build_end_seen = True
                     if state.visible_assistant_output_seen:
                         token_envelopes = await WorkspaceRunService._persist_token_stream_assistant_output_if_needed(
@@ -7130,7 +7226,10 @@ class WorkspaceRunService:
                 state.hidden_add_message_count += 1
         elif event == "workspace.error":
             state.error_seen = True
-        elif event in {"end", "build_end"}:
+        # Graph-level "end" only. See the note on the build-event dispatch in
+        # _workspace_envelopes_from_build_queue: "build_end" is emitted per component-as-tool
+        # invocation, not once per graph build, so it must never mark the graph build as ended.
+        elif event == "end":
             state.build_end_seen = True
 
     @staticmethod

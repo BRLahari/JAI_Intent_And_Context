@@ -147,6 +147,104 @@ function renderSourceRow({
   );
 }
 
+// Both lists stay short enough that "Sources used" and "Freshness" are on screen together. A broad
+// question can legitimately read fifteen or more tables, and two full-length lists stacked on each
+// other push everything else off the panel.
+//
+// This is a bounded scroll area rather than a reveal-on-scroll observer. The observer approach does
+// not work here: with only five short rows the trigger is already in view on first paint, so it
+// fires immediately and expands the list before the reader has scrolled at all. A fixed height is
+// also cheaper -- no effects, no state, and nothing that can reset mid-render and flicker.
+//
+// Nothing is hidden: the rows are reachable by scrolling the card, and the summary card above still
+// reports the true total.
+// pr-2 keeps the right-hand column clear of the scrollbar: without it the freshness value sits
+// directly under the scrollbar track and reads as though it has been cut off.
+const LIST_MAX_HEIGHT_CLASS = "max-h-[220px] overflow-y-auto pr-2";
+
+function EvidenceSourceList({
+  sources,
+  theme,
+}: {
+  sources: NormalizedEvidenceSourceRow[];
+  theme: WorkspaceTheme;
+}) {
+  const isScrollable = sources.length > 5;
+
+  return (
+    <div
+      className={isScrollable ? LIST_MAX_HEIGHT_CLASS : undefined}
+      data-testid={isScrollable ? "evidence-sources-scroll" : undefined}
+    >
+      {sources.map((source, index) =>
+        renderSourceRow({ source, index, sources, theme }),
+      )}
+    </div>
+  );
+}
+
+function EvidenceFreshnessList({
+  items,
+  theme,
+}: {
+  items: NormalizedEvidence["freshnessItems"];
+  theme: WorkspaceTheme;
+}) {
+  const isScrollable = items.length > 5;
+
+  // space-y-2 applies in both cases: this wrapper is now the rows' parent, so the card's own
+  // spacing no longer reaches them.
+  return (
+    <div
+      className={
+        isScrollable ? `space-y-2 ${LIST_MAX_HEIGHT_CLASS}` : "space-y-2"
+      }
+      data-testid={isScrollable ? "evidence-freshness-scroll" : undefined}
+    >
+      {items.map((item) => (
+        <div
+          key={item.id}
+          className="grid grid-cols-[1fr_70px] items-center gap-2"
+        >
+          <div className="min-w-0">
+            <p className="text-[11px]" style={{ color: theme.textSecondary }}>
+              {item.label}
+            </p>
+            {item.displayMode === "bar" &&
+            typeof item.freshnessScore === "number" ? (
+              <div
+                className="mt-1 h-1 overflow-hidden rounded-full"
+                style={{ backgroundColor: theme.surfaceMuted }}
+              >
+                <div
+                  className="h-full"
+                  style={{
+                    width: getFreshnessWidth(item.freshnessScore),
+                    backgroundColor: theme.success,
+                  }}
+                />
+              </div>
+            ) : (
+              <p
+                className="mt-1 truncate text-[11px]"
+                style={{ color: theme.textTertiary }}
+              >
+                {item.valueLabel}
+              </p>
+            )}
+          </div>
+          <span
+            className="text-right text-[11px]"
+            style={{ color: theme.textTertiary }}
+          >
+            {item.valueLabel}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function EvidenceSection({
   section,
   theme,
@@ -229,7 +327,7 @@ export function EvidenceSection({
             className="text-[13px] font-semibold"
             style={{ color: theme.textPrimary }}
           >
-            Provenance summary
+            Where this answer came from
           </h3>
           <div
             className="text-right text-[11px]"
@@ -279,16 +377,14 @@ export function EvidenceSection({
           className="text-[13px] font-semibold"
           style={{ color: theme.textPrimary }}
         >
-          Sources used
+          Sources used for this answer
         </h3>
         <div
           className="mt-2 h-px"
           style={{ backgroundColor: theme.panelBorder }}
         />
         {sourceRows.length ? (
-          sourceRows.map((source, index) =>
-            renderSourceRow({ source, index, sources: sourceRows, theme }),
-          )
+          <EvidenceSourceList sources={sourceRows} theme={theme} />
         ) : (
           <p className="mt-2 text-[11px]" style={{ color: theme.textTertiary }}>
             No evidence sources recorded.
@@ -314,49 +410,7 @@ export function EvidenceSection({
         </p>
         <div className="mt-2 space-y-2">
           {freshnessItems.length ? (
-            freshnessItems.map((item) => (
-              <div
-                key={item.id}
-                className="grid grid-cols-[1fr_70px] items-center gap-2"
-              >
-                <div className="min-w-0">
-                  <p
-                    className="text-[11px]"
-                    style={{ color: theme.textSecondary }}
-                  >
-                    {item.label}
-                  </p>
-                  {item.displayMode === "bar" &&
-                  typeof item.freshnessScore === "number" ? (
-                    <div
-                      className="mt-1 h-1 overflow-hidden rounded-full"
-                      style={{ backgroundColor: theme.surfaceMuted }}
-                    >
-                      <div
-                        className="h-full"
-                        style={{
-                          width: getFreshnessWidth(item.freshnessScore),
-                          backgroundColor: theme.success,
-                        }}
-                      />
-                    </div>
-                  ) : (
-                    <p
-                      className="mt-1 truncate text-[11px]"
-                      style={{ color: theme.textTertiary }}
-                    >
-                      {item.valueLabel}
-                    </p>
-                  )}
-                </div>
-                <span
-                  className="text-right text-[11px]"
-                  style={{ color: theme.textTertiary }}
-                >
-                  {item.valueLabel}
-                </span>
-              </div>
-            ))
+            <EvidenceFreshnessList items={freshnessItems} theme={theme} />
           ) : (
             <p className="text-[11px]" style={{ color: theme.textTertiary }}>
               No freshness data recorded.

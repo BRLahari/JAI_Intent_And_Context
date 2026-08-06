@@ -59,13 +59,36 @@ def _strip_sql_comments_and_literals(query: str) -> str:
     return "".join(output)
 
 
+_TABLE_REFERENCE_PATTERN = re.compile(r'\b(?:from|join)\s+([a-zA-Z_][\w."]*)', flags=re.IGNORECASE)
+
+
+def _table_names(query: str) -> list[str]:
+    """Return every table referenced by the query, in order of appearance, de-duplicated.
+
+    Evidence must name every source an answer drew on. Matching only the first `FROM` -- as this
+    did previously -- both under-reports joins and, worse, mis-reports when the first `FROM` in the
+    text belongs to a subquery: `SELECT (SELECT count(*) FROM information_schema.columns ...) FROM
+    information_schema.tables` recorded `columns` as the source when the answer came from `tables`.
+
+    Known limitation: comma-separated table lists (`FROM a, b`) yield only `a`. Modern joins use the
+    `JOIN` keyword, which is handled; legacy comma joins would need alias-aware parsing.
+    """
+    cleaned = _strip_sql_comments_and_literals(query or "")
+    names: dict[str, str] = {}
+    for match in _TABLE_REFERENCE_PATTERN.finditer(cleaned):
+        # An opening parenthesis straight after the identifier means a set-returning function such
+        # as generate_series(...), not a table.
+        if cleaned[match.end() : match.end() + 1] == "(":
+            continue
+        name = match.group(1).strip('"')
+        names.setdefault(name.lower(), name)
+    return list(names.values())
+
+
 def _first_table_name(query: str) -> str | None:
-    match = re.search(
-        r'\bfrom\s+([a-zA-Z_][\w."]*)', _strip_sql_comments_and_literals(query or ""), flags=re.IGNORECASE
-    )
-    if not match:
-        return None
-    return match.group(1).strip('"')
+    """Return the first referenced table, or None. Retained for callers wanting a single name."""
+    names = _table_names(query)
+    return names[0] if names else None
 
 
 def _safe_database_name(engine: Any) -> str | None:
@@ -164,20 +187,26 @@ class SQLComponent(ComponentWithCache):
         return Message(text=result)
 
     def _emit_query_evidence(self) -> None:
-        table_name = _first_table_name(self.query)
-        metadata: dict[str, Any] = {"queryHash": _query_hash(self.query)}
+        table_names = _table_names(self.query)
+        base_metadata: dict[str, Any] = {"queryHash": _query_hash(self.query)}
         engine = getattr(self.db, "_engine", None) if self.db is not None else None
         if engine is not None:
             database = _safe_database_name(engine)
             if database:
-                metadata["database"] = database
-        if table_name:
-            metadata["table"] = table_name
-        emit_evidence_source_nowait(
-            source_type="table" if table_name else "query",
-            name=table_name,
-            metadata=metadata,
-        )
+                base_metadata["database"] = database
+        if not table_names:
+            # No resolvable table -- a function call or an expression-only select. Still record the
+            # read, but do not invent a source name for it.
+            emit_evidence_source_nowait(source_type="query", name=None, metadata=dict(base_metadata))
+            return
+        # One evidence source per table, so a joining or multi-part query names every source it
+        # actually read rather than only the first one to appear in the text.
+        for table_name in table_names:
+            emit_evidence_source_nowait(
+                source_type="table",
+                name=table_name,
+                metadata={**base_metadata, "table": table_name},
+            )
 
     def __execute_query(self) -> list[dict[str, Any]]:
         self.maybe_create_db()
