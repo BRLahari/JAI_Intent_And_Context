@@ -1,10 +1,10 @@
-import type { ComponentProps } from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import type { WorkspaceRunMemoryResponse } from "@/controllers/API/queries/workspace";
 import { normalizeMemorySection } from "../normalizeMemorySection";
 import { workspaceDarkTheme } from "../theme";
 import type { InspectorSessionState } from "../types";
-import { MemorySection } from "./MemorySection";
+import { formatExpiry, MemorySection } from "./MemorySection";
 
 const buildMemoryResponse = (
   overrides: Partial<WorkspaceRunMemoryResponse> = {},
@@ -79,13 +79,14 @@ describe("MemorySection", () => {
     renderMemoryResponse(buildMemoryResponse());
 
     expect(screen.getByText("Memory ledger")).toBeInTheDocument();
-    expect(
-      screen.getByText("api_token = [REDACTED TOKEN]"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("tenant_preference = tenant-visible-value"),
-    ).toBeInTheDocument();
-    expect(screen.getByText("timezone = UTC")).toBeInTheDocument();
+    // Key and value render as separate elements: what was remembered leads, and the
+    // value is a clamped hint rather than a second copy of the answer.
+    expect(screen.getByText("api_token")).toBeInTheDocument();
+    expect(screen.getByText("[REDACTED TOKEN]")).toBeInTheDocument();
+    expect(screen.getByText("tenant_preference")).toBeInTheDocument();
+    expect(screen.getByText("tenant-visible-value")).toBeInTheDocument();
+    expect(screen.getByText("timezone")).toBeInTheDocument();
+    expect(screen.getByText("UTC")).toBeInTheDocument();
     expect(screen.getAllByText("write")).toHaveLength(2);
     expect(screen.getByText("read")).toBeInTheDocument();
     expect(screen.queryByText("raw-secret-token")).not.toBeInTheDocument();
@@ -115,9 +116,8 @@ describe("MemorySection", () => {
     expect(
       screen.queryByRole("button", { name: /rollback/i }),
     ).not.toBeInTheDocument();
-    expect(
-      screen.getByText("tenant_preference = tenant-visible-value"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("tenant_preference")).toBeInTheDocument();
+    expect(screen.getByText("tenant-visible-value")).toBeInTheDocument();
   });
 
   it("calls rollback handler with the row id and a non-empty reason", () => {
@@ -164,6 +164,9 @@ describe("MemorySection", () => {
     expect(screen.getAllByText("Rollback")).toHaveLength(2);
   });
 
+  /* Commented out together with the export button in MemorySection. Uncomment both
+     at once: these are the only coverage of that button's wiring.
+
   it("calls the export handler when the export button is clicked", () => {
     const onExportMemoryLedger = jest.fn();
     renderMemoryResponse(buildMemoryResponse(), { onExportMemoryLedger });
@@ -189,6 +192,7 @@ describe("MemorySection", () => {
       screen.getByRole("button", { name: /export memory ledger/i }),
     ).toBeDisabled();
   });
+  */
 
   it("renders an action error while keeping the memory ledger visible", () => {
     renderMemoryResponse(buildMemoryResponse(), {
@@ -199,35 +203,30 @@ describe("MemorySection", () => {
       screen.getByText("Unable to rollback memory row."),
     ).toBeInTheDocument();
     expect(screen.getByText("Memory ledger")).toBeInTheDocument();
-    expect(
-      screen.getByText("api_token = [REDACTED TOKEN]"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("api_token")).toBeInTheDocument();
+    expect(screen.getByText("[REDACTED TOKEN]")).toBeInTheDocument();
   });
 
-  it("derives the safety summary from writes, redaction, rollback, and scopes", () => {
+  it("does not render the Safety summary panel", () => {
     renderMemoryResponse(buildMemoryResponse());
 
-    const safety = screen.getByText("Safety").closest("article");
-    if (!safety) {
-      throw new Error("Safety article not found");
-    }
+    // Removed as noise: four of its seven counts were structurally always zero
+    // (scopes are user-only in v1) and "Rollbackable" only restated the buttons
+    // already visible on each row. The counts are still computed and covered by
+    // normalizeMemorySection's own tests, so restoring the panel is a render change.
+    expect(screen.queryByText("Safety")).not.toBeInTheDocument();
+    expect(screen.queryByText("Writes this run")).not.toBeInTheDocument();
+    expect(screen.queryByText("Tenant scope")).not.toBeInTheDocument();
+  });
 
-    const expectedSummary = [
-      ["Writes this run", "2"],
-      ["Redacted", "1"],
-      ["Rollbackable", "1"],
-      ["Tenant scope", "1"],
-      ["Session scope", "1"],
-      ["User scope", "1"],
-    ];
+  it("does not render the export action while it is commented out", () => {
+    // Hidden rather than deleted: the handler, API hook and backend endpoint are all
+    // still wired, so this flips back by uncommenting the button.
+    renderMemoryResponse(buildMemoryResponse());
 
-    for (const [label, value] of expectedSummary) {
-      const row = within(safety).getByText(label).closest("div");
-      if (!row) {
-        throw new Error(`Safety row for ${label} not found`);
-      }
-      expect(within(row).getByText(value)).toBeInTheDocument();
-    }
+    expect(
+      screen.queryByRole("button", { name: "Export memory ledger" }),
+    ).not.toBeInTheDocument();
   });
 
   it("does not render static MEMORY_SAFETY_ITEMS labels", () => {
@@ -315,12 +314,68 @@ it("renders run-scoped memory entries", () => {
     }),
   );
 
-  expect(
-    screen.getByText("memory_smoke_code = ORCHID-731"),
-  ).toBeInTheDocument();
+  expect(screen.getByText("memory_smoke_code")).toBeInTheDocument();
+  expect(screen.getByText("ORCHID-731")).toBeInTheDocument();
   expect(screen.getByText("write")).toBeInTheDocument();
   expect(
     screen.getByText("Source: workspace_memory_probe", { exact: false }),
   ).toBeInTheDocument();
   expect(screen.getByText("run")).toBeInTheDocument();
+});
+
+describe("formatExpiry", () => {
+  const now = new Date("2026-08-08T21:00:00Z").getTime();
+
+  it("reports time remaining rather than an ISO timestamp", () => {
+    // The raw value the backend sends is unreadable at a glance, which is the whole
+    // reason this exists: "2026-08-08T21:42:57.283329Z" does not tell a reader
+    // whether the row is still live.
+    expect(formatExpiry("2026-08-08T21:30:00Z", now).label).toBe(
+      "Expires in 30m",
+    );
+    expect(formatExpiry("2026-08-09T01:00:00Z", now).label).toBe(
+      "Expires in 4h",
+    );
+    expect(formatExpiry("2026-08-08T23:30:00Z", now).label).toBe(
+      "Expires in 2h 30m",
+    );
+    expect(formatExpiry("2026-08-11T21:00:00Z", now).label).toBe(
+      "Expires in 3 days",
+    );
+    expect(formatExpiry("2026-08-09T21:00:00Z", now).label).toBe(
+      "Expires in 1 day",
+    );
+  });
+
+  it("carries rounded-up minutes into the hour instead of showing 60m", () => {
+    // The bug as seen in the UI: 3h 59m 40s rendered as "Expires in 3h 60m".
+    expect(formatExpiry("2026-08-09T00:59:40Z", now).label).toBe(
+      "Expires in 4h",
+    );
+    // One minute earlier it ticks down normally.
+    expect(formatExpiry("2026-08-09T00:59:00Z", now).label).toBe(
+      "Expires in 3h 59m",
+    );
+    // Same carry at the other boundaries: never "60m", never "23h 60m".
+    expect(formatExpiry("2026-08-08T21:59:40Z", now).label).toBe(
+      "Expires in 1h",
+    );
+    expect(formatExpiry("2026-08-09T20:59:40Z", now).label).toBe(
+      "Expires in 1 day",
+    );
+  });
+
+  it("marks past expiries as expired", () => {
+    expect(formatExpiry("2026-08-08T20:00:00Z", now).label).toBe("Expired");
+  });
+
+  it("keeps the absolute time available as a tooltip", () => {
+    expect(formatExpiry("2026-08-09T01:00:00Z", now).title).toBeTruthy();
+  });
+
+  it("handles missing and unparsable values without rendering a broken date", () => {
+    for (const value of [null, undefined, "", "   ", "\u2014", "not-a-date"]) {
+      expect(formatExpiry(value, now).label).toBe("No expiry");
+    }
+  });
 });

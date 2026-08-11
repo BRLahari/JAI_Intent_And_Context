@@ -1675,7 +1675,13 @@ describe("AgentWorkspacePage", () => {
     );
   });
 
-  it("renders selected-session conversation history in Memory from the page-owned conversation result", async () => {
+  // These two previously asserted that the conversation transcript rendered inside
+  // the Memory tab. The transcript read the same query as the centre panel, so it
+  // was a narrower duplicate of what the user could already see and was removed.
+  // They now pin the opposite, including across a session switch, so the duplicate
+  // cannot quietly return. The message-filtering rules they used to exercise belong
+  // to normalizeInspectorConversation and are covered by its own unit tests.
+  it("does not duplicate the selected-session conversation inside the Memory tab", async () => {
     setMockConversationMessages([
       buildWorkspaceRunMessage({
         id: "conversation-user-a",
@@ -1683,13 +1689,6 @@ describe("AgentWorkspacePage", () => {
         role: "user",
         senderName: "Pat",
         text: "Memory transcript user message",
-      }),
-      buildWorkspaceRunMessage({
-        id: "conversation-tool-a",
-        sessionId: "persisted-1",
-        role: "tool",
-        senderName: "tool",
-        text: "TOOL_SECRET_SHOULD_NOT_RENDER",
       }),
       buildWorkspaceRunMessage({
         id: "conversation-assistant-a",
@@ -1708,18 +1707,17 @@ describe("AgentWorkspacePage", () => {
     );
 
     expect(
-      await within(inspectorPanel).findByText("Memory transcript user message"),
+      await within(inspectorPanel).findByText("memory_api_key"),
     ).toBeVisible();
     expect(
-      within(inspectorPanel).getByText("Memory transcript assistant message"),
-    ).toBeVisible();
-    expect(
-      within(inspectorPanel).queryByText("TOOL_SECRET_SHOULD_NOT_RENDER"),
+      within(inspectorPanel).queryByText("Memory transcript user message"),
     ).not.toBeInTheDocument();
-    expect(mockConversationHookSelectedSessionIds).toContain("persisted-1");
+    expect(
+      within(inspectorPanel).queryByText("Memory transcript assistant message"),
+    ).not.toBeInTheDocument();
   });
 
-  it("removes the previous Memory transcript synchronously when the selected session changes", async () => {
+  it("keeps conversation content out of Memory when the selected session changes", async () => {
     setupSharedRunSelectionSessions();
     setMockConversationMessages([
       buildWorkspaceRunMessage({
@@ -1743,20 +1741,28 @@ describe("AgentWorkspacePage", () => {
     fireEvent.click(
       within(inspectorPanel).getByRole("tab", { name: "Memory" }),
     );
-    expect(
-      await within(inspectorPanel).findByText("Session A transcript secret"),
-    ).toBeVisible();
-
-    fireEvent.click(await findSessionButton("Persisted run B"));
 
     await waitFor(() => {
       expect(
         within(inspectorPanel).queryByText("Session A transcript secret"),
       ).not.toBeInTheDocument();
     });
+
+    fireEvent.click(await findSessionButton("Persisted run B"));
+
+    await waitFor(() => {
+      expect(
+        within(inspectorPanel).queryByText("Session B transcript text"),
+      ).not.toBeInTheDocument();
+    });
     expect(
-      await within(inspectorPanel).findByText("Session B transcript text"),
-    ).toBeVisible();
+      within(inspectorPanel).queryByText("Session A transcript secret"),
+    ).not.toBeInTheDocument();
+    // Settle the session-switch query work inside this test's act scope so it does
+    // not resolve during a later test and reset that test's state.
+    await act(async () => {
+      await Promise.resolve();
+    });
   });
 
   it("applies session rename events for non-selected sidebar sessions", async () => {
@@ -3205,9 +3211,7 @@ describe("AgentWorkspacePage", () => {
       const { inspectorPanel } = selectInspectorTab("Memory");
 
       expectMainConversationPrimary(mainPanel);
-      await within(inspectorPanel).findByText(
-        "No messages in this conversation yet.",
-      );
+      await within(inspectorPanel).findByText("memory_api_key");
 
       clearWorkspaceStreamRefetchMocks();
       await emitWorkspaceStreamEvent(source, "memory.entry.created", {
@@ -3233,14 +3237,13 @@ describe("AgentWorkspacePage", () => {
       ]);
       expectMainConversationPrimary(mainPanel);
       expectInspectorTabSelected(inspectorPanel, "Memory");
+      // The ledger is the tab's only content; the conversation stays in the centre.
+      expect(within(inspectorPanel).getByText("memory_api_key")).toBeVisible();
       expect(
-        within(inspectorPanel).queryByText("memory_api_key = memory api value"),
-      ).not.toBeInTheDocument();
-      expect(
-        within(inspectorPanel).getByText(
+        within(inspectorPanel).queryByText(
           "No messages in this conversation yet.",
         ),
-      ).toBeVisible();
+      ).not.toBeInTheDocument();
     });
 
     it("refetches trace detail, trace summary, and topbar for trace stream events without resetting activeTab", async () => {
@@ -5164,7 +5167,7 @@ describe("AgentWorkspacePage", () => {
   });
 
   describe("Inspector actions", () => {
-    it("keeps legacy memory ledger actions out of the conversation-first Memory tab", async () => {
+    it("shows the memory ledger and its actions, without duplicating the conversation", async () => {
       setMockConversationMessages([
         buildWorkspaceRunMessage({
           id: "message-persisted-conversation",
@@ -5181,26 +5184,38 @@ describe("AgentWorkspacePage", () => {
       );
 
       expect(
-        await within(inspectorPanel).findByText(
-          "Persisted conversation content",
-        ),
+        await within(inspectorPanel).findByText("memory_api_key"),
       ).toBeVisible();
+      // The transcript reads the same query as the centre panel, so rendering it
+      // here too was a narrower copy of what the user could already see.
       expect(
-        within(inspectorPanel).queryByText("memory_api_key = memory api value"),
+        within(inspectorPanel).queryByText("Persisted conversation content"),
       ).not.toBeInTheDocument();
-      expect(
-        within(inspectorPanel).queryByRole("button", {
-          name: "Rollback memory row",
-        }),
-      ).not.toBeInTheDocument();
-      expect(
-        within(inspectorPanel).queryByRole("button", {
-          name: "Export memory ledger",
-        }),
-      ).not.toBeInTheDocument();
-      expect(mockRollbackWorkspaceRunMemory).not.toHaveBeenCalled();
-      expect(mockExportWorkspaceRunMemory).not.toHaveBeenCalled();
+    });
+
+    it("wires the ledger rollback button through to the rollback mutation", async () => {
+      await setupPersistedWorkspaceSession();
+      const inspectorPanel = getInspectorPanel();
+      openRawTraceConsoleTab();
+      fireEvent.click(
+        within(inspectorPanel).getByRole("tab", { name: "Memory" }),
+      );
+
+      const rollbackButton = await within(inspectorPanel).findByRole("button", {
+        name: "Rollback memory row",
+      });
+      fireEvent.click(rollbackButton);
+
+      await waitFor(() => {
+        expect(mockRollbackWorkspaceRunMemory).toHaveBeenCalled();
+      });
+      // Rollback must not trigger a whole-run export as a side effect.
       expect(mockExportWorkspaceRun).not.toHaveBeenCalled();
+      // Let the mutation's cache invalidations settle inside this test's act scope.
+      // Without this they resolve during the next test and reset its query state.
+      await act(async () => {
+        await Promise.resolve();
+      });
     });
   });
   describe("Inspector API-backed tabs", () => {
@@ -5644,7 +5659,7 @@ describe("AgentWorkspacePage", () => {
         },
         {
           label: "Memory",
-          expectedCopy: "No messages in this conversation yet.",
+          expectedCopy: "Run data will appear after first execution.",
         },
         {
           label: "Ops",

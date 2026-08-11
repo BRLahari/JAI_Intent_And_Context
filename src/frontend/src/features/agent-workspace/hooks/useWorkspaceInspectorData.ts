@@ -37,9 +37,9 @@ import { normalizeEvidenceSection } from "@/features/agent-workspace/normalizers
 import { normalizeGuardrailsSection } from "@/features/agent-workspace/normalizers/normalizeGuardrailsSection";
 import { normalizeMemorySection } from "@/features/agent-workspace/normalizers/normalizeMemorySection";
 import { normalizeOpsSection } from "@/features/agent-workspace/normalizers/normalizeOpsSection";
+import { asDisplayableQueryError } from "@/features/agent-workspace/utils/requestErrors";
 import { isLocalShellWorkspaceSession } from "@/features/agent-workspace/utils/workspaceSessionMappers";
 
-const asError = (error: unknown) => (error instanceof Error ? error : null);
 const asNumber = (value: unknown, fallback = 0) =>
   typeof value === "number" && Number.isFinite(value) ? value : fallback;
 const asString = (value: unknown, fallback = "—") =>
@@ -444,25 +444,32 @@ export const useWorkspaceInspectorData = ({
       isLoading:
         inspectorSessionState === "persisted-run" &&
         isWorkspaceRunDetailLoading,
+      // Overview shows the run-detail failure, but a cancelled request on reload is
+      // not a failure -- it is the previous page being torn down.
       error:
-        workspaceRunDetailError instanceof Error ||
         typeof workspaceRunDetailError === "string"
           ? workspaceRunDetailError
-          : null,
+          : asDisplayableQueryError(workspaceRunDetailError, {
+              isFetching: isWorkspaceRunDetailLoading,
+            }),
       onRetry: () => void refetchWorkspaceRunDetail(),
     },
     guardrails: {
       data: normalizedGuardrailsSectionData,
       isLoading: mainGuardrailsEnabled && guardrailsQuery.isLoading,
       isFetching: guardrailsQuery.isFetching,
-      error: asError(guardrailsQuery.error),
+      error: asDisplayableQueryError(guardrailsQuery.error, {
+        isFetching: guardrailsQuery.isFetching,
+      }),
       onRetry: () => void guardrailsQuery.refetch(),
     },
     evidence: {
       data: normalizedEvidenceSectionData,
       isLoading: inspectorEvidenceEnabled && evidenceQuery.isLoading,
       isFetching: evidenceQuery.isFetching,
-      error: asError(evidenceQuery.error),
+      error: asDisplayableQueryError(evidenceQuery.error, {
+        isFetching: evidenceQuery.isFetching,
+      }),
       onRetry: () => void evidenceQuery.refetch(),
     },
     trace: {
@@ -474,7 +481,12 @@ export const useWorkspaceInspectorData = ({
         mainTraceEnabled &&
         (traceQuery.isLoading || traceSummaryQuery.isLoading),
       isFetching: traceQuery.isFetching || traceSummaryQuery.isFetching,
-      error: asError(traceQuery.error ?? traceSummaryQuery.error),
+      error: asDisplayableQueryError(
+        traceQuery.error ?? traceSummaryQuery.error,
+        {
+          isFetching: traceQuery.isFetching || traceSummaryQuery.isFetching,
+        },
+      ),
       onRetry: () => {
         void traceSummaryQuery.refetch();
         void traceQuery.refetch();
@@ -486,7 +498,9 @@ export const useWorkspaceInspectorData = ({
         : undefined,
       isLoading: mainTraceEnabled && traceSummaryQuery.isLoading,
       isFetching: traceSummaryQuery.isFetching,
-      error: asError(traceSummaryQuery.error),
+      error: asDisplayableQueryError(traceSummaryQuery.error, {
+        isFetching: traceSummaryQuery.isFetching,
+      }),
       onRetry: () => void traceSummaryQuery.refetch(),
     },
     traceDetail: {
@@ -495,7 +509,9 @@ export const useWorkspaceInspectorData = ({
         : undefined,
       isLoading: mainTraceEnabled && traceQuery.isLoading,
       isFetching: traceQuery.isFetching,
-      error: asError(traceQuery.error),
+      error: asDisplayableQueryError(traceQuery.error, {
+        isFetching: traceQuery.isFetching,
+      }),
       onRetry: () => void traceQuery.refetch(),
     },
     conversation: conversationSection ?? {
@@ -507,14 +523,20 @@ export const useWorkspaceInspectorData = ({
       data: normalizedMemorySectionData,
       isLoading: inspectorMemoryEnabled && memoryQuery.isLoading,
       isFetching: memoryQuery.isFetching,
-      error: asError(memoryQuery.error),
+      error: asDisplayableQueryError(memoryQuery.error, {
+        isFetching: memoryQuery.isFetching,
+      }),
       onRetry: () => void memoryQuery.refetch(),
     },
     ops: {
       data: runScopedOpsAvailable ? normalizedOpsSectionData : undefined,
       isLoading: mainOpsEnabled ? opsQuery.isLoading : false,
       isFetching: mainOpsEnabled && opsQuery.isFetching,
-      error: runScopedOpsAvailable ? asError(opsQuery.error) : null,
+      error: runScopedOpsAvailable
+        ? asDisplayableQueryError(opsQuery.error, {
+            isFetching: opsQuery.isFetching,
+          })
+        : null,
       onRetry: runScopedOpsAvailable
         ? () => void opsQuery.refetch()
         : undefined,

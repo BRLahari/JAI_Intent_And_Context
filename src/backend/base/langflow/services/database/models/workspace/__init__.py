@@ -1,4 +1,6 @@
 from .model import (
+    WorkspaceAnswerCacheEntry,
+    WorkspaceAnswerCacheProbe,
     WorkspaceApprovalRequest,
     WorkspaceEvidenceScope,
     WorkspaceEvidenceSource,
@@ -14,6 +16,8 @@ from .model import (
 )
 
 __all__ = [
+    "WorkspaceAnswerCacheEntry",
+    "WorkspaceAnswerCacheProbe",
     "WorkspaceApprovalRequest",
     "WorkspaceEvidenceScope",
     "WorkspaceEvidenceSource",

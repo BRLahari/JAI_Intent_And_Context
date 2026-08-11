@@ -393,10 +393,14 @@ export function AgentWorkspacePageContainer() {
         activeSessionId: selectedConversationSessionId,
         resolvedSourceFlowId: conversationMessagesQuery.identity.sourceFlowId,
         resolvedSessionId: conversationMessagesQuery.selectedSessionId,
+        // Persisted messages are stamped with the per-user virtual flow id, not the
+        // source flow id in the URL, so both have to be accepted.
+        virtualFlowId: conversationMessagesQuery.identity.virtualFlowId,
         messages: conversationMessagesQuery.messages,
       }),
     [
       conversationMessagesQuery.identity.sourceFlowId,
+      conversationMessagesQuery.identity.virtualFlowId,
       conversationMessagesQuery.messages,
       conversationMessagesQuery.selectedSessionId,
       selectedConversationSessionId,

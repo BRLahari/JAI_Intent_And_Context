@@ -55,7 +55,7 @@ from langflow.services.database.models.workspace import (
     WorkspaceRunStage,
     WorkspaceToolChoice,
 )
-from langflow.services.deps import get_queue_service, session_scope
+from langflow.services.deps import get_answer_cache_service, get_queue_service, session_scope
 from langflow.services.tracing.formatting import safe_int_tokens
 from langflow.services.workspace.attachments import WorkspaceAttachmentStorageAdapter
 from langflow.services.workspace.schemas import (
@@ -343,6 +343,11 @@ _SAFE_RUNTIME_METADATA_KEYS = _SAFE_EVIDENCE_METADATA_KEYS | {
     "classification",
     "dataclassification",
     "source",
+    # Answer-cache economics. Deliberately not named "*tokens*": the workspace secret
+    # filter treats any key containing "token" as a credential, so a token *count*
+    # gets stripped. Renaming the key is safer than weakening that filter.
+    "generationusage",
+    "usagesaved",
 }
 _SAFE_GUARDRAIL_METADATA_KEYS = {
     "sequence",
@@ -3527,7 +3532,9 @@ class WorkspaceRunService:
         if not WorkspaceRunService._can_read_memory_scope(current_user, run, safe_scope):
             raise HTTPException(status_code=403, detail="Memory writes are not permitted for this scope")
 
-        allowed_operations = {"write", "store", "update", "delete", "rollback"}
+        # "reuse" marks a row written because a cached answer was served into this
+        # run, as opposed to a new memory being stored.
+        allowed_operations = {"write", "store", "update", "delete", "rollback", "reuse"}
         operation_aliases = {"create": "write", "created": "write"}
         raw_operation = (operation or "write").strip().lower()
         safe_operation = operation_aliases.get(raw_operation, raw_operation)
@@ -4379,6 +4386,12 @@ class WorkspaceRunService:
         )
         raw_source = safe_metadata.get("source") if isinstance(safe_metadata, dict) else None
         source = _safe_workspace_source_value(raw_source)
+        # A reuse row reports what it avoided; a write reports what it cost. Both are
+        # plain counts, so they survive redaction and are safe to show.
+        raw_tokens = None
+        if isinstance(safe_metadata, dict):
+            raw_tokens = safe_metadata.get("usageSaved") or safe_metadata.get("generationUsage")
+        tokens_saved = raw_tokens if isinstance(raw_tokens, int) and raw_tokens > 0 else None
         return WorkspaceMemoryLedgerEntryRead(
             id=entry.id,
             scope=entry.scope,
@@ -4392,6 +4405,7 @@ class WorkspaceRunService:
             created_at=entry.created_at,
             trace_event_id=entry.trace_event_id,
             source=source,
+            tokens_saved=tokens_saved,
         )
 
     @staticmethod
@@ -6146,6 +6160,121 @@ class WorkspaceRunService:
                         for envelope in initial_envelopes:
                             yield _workspace_sse_payload(envelope)
                         return
+
+                    # Answer reuse. In shadow mode the lookup only records what it
+                    # would have done (is_servable is always False) and the build
+                    # below runs regardless. With shadow mode off, a servable hit --
+                    # sources re-verified unchanged, strong tokens only, verbatim
+                    # answer on record -- is emitted directly and the build is
+                    # skipped, which is the entire saving.
+                    cache_decision = await get_answer_cache_service().lookup(
+                        session,
+                        current_user,
+                        run_id=run.id,
+                        flow_id=run.flow_id,
+                        question=payload.text,
+                    )
+                    if cache_decision.is_servable and cache_decision.answer_text:
+                        assistant_message = await WorkspaceRunService.upsert_workspace_assistant_message_for_turn(
+                            session,
+                            current_user,
+                            run,
+                            message,
+                            text=cache_decision.answer_text,
+                            source="answer_cache",
+                            complete=True,
+                        )
+                        emitted_message_ids.add(assistant_message.id)
+                        serve_event = WorkspaceRunEvent(
+                            run_id=run.id,
+                            sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+                            event_type="answer.served_from_cache",
+                            actor="system",
+                            summary="Answer served from cache; every source re-verified unchanged",
+                            payload_json=redact_workspace_event_payload(
+                                {
+                                    "cache_entry_id": str(cache_decision.entry_id),
+                                    "similarity": cache_decision.similarity,
+                                    "lookup_ms": cache_decision.lookup_ms,
+                                }
+                            ),
+                        )
+                        session.add(serve_event)
+                        await session.commit()
+                        await session.refresh(serve_event)
+                        await get_answer_cache_service().mark_served(session, entry_id=cache_decision.entry_id)
+                        # The serving run gets its own ledger row: without it the run
+                        # that benefited from memory shows an empty Memory tab, which
+                        # reads as "memory did nothing" on exactly the run where it
+                        # did everything. Failure here must not lose the served answer.
+                        memory_event = None
+                        try:
+                            await WorkspaceRunService.record_memory_entry(
+                                session,
+                                current_user,
+                                run.id,
+                                key=payload.text.strip()[:512],
+                                value=cache_decision.answer_preview or "",
+                                scope="user",
+                                operation="reuse",
+                                source="answer_cache",
+                                reason="Answer reused from cache; every source re-verified unchanged",
+                                # The receipt inherits the cached answer's lifetime so
+                                # the row states when the reused answer stops being
+                                # valid, rather than reading as "No expiry".
+                                expires_at=cache_decision.expires_at,
+                                rollback_allowed=False,
+                                metadata={
+                                    "cacheEntryId": str(cache_decision.entry_id),
+                                    "similarity": cache_decision.similarity,
+                                    # What this reuse avoided. Recorded per event so
+                                    # the saving is metered rather than estimated.
+                                    "usageSaved": cache_decision.generation_tokens,
+                                },
+                            )
+                            memory_event = (
+                                await session.exec(
+                                    select(WorkspaceRunEvent)
+                                    .where(WorkspaceRunEvent.run_id == run.id)
+                                    .where(WorkspaceRunEvent.event_type == "memory.entry.created")
+                                    .order_by(col(WorkspaceRunEvent.sequence).desc())
+                                    .limit(1)
+                                )
+                            ).first()
+                        except Exception as reuse_exc:  # noqa: BLE001
+                            await logger.awarning(f"Answer cache could not ledger the served answer: {reuse_exc!s}")
+                        completion_event = await WorkspaceRunService._mark_run_completed(session, run)
+                        for envelope in [
+                            *initial_envelopes,
+                            WorkspaceRunService._build_message_stream_envelope(
+                                "message.created", run, assistant_message
+                            ),
+                            WorkspaceRunService._build_message_stream_envelope(
+                                "message.completed", run, assistant_message
+                            ),
+                            WorkspaceRunService._build_run_event_stream_envelope(serve_event),
+                            *(
+                                [WorkspaceRunService._build_run_event_stream_envelope(memory_event)]
+                                if memory_event is not None
+                                else []
+                            ),
+                            WorkspaceRunService._build_run_event_stream_envelope(completion_event),
+                        ]:
+                            yield _workspace_sse_payload(envelope)
+                        # Returning here skips the whole build path, including the
+                        # record() call at the tail -- which must not run, or it would
+                        # overwrite the entry's stored answer with this run's empty
+                        # stream. Session titling still gets its chance first.
+                        if not title_event_emitted and title_event_task is not None:
+                            title_event = await WorkspaceRunService._await_session_title_generation_event(
+                                title_event_task
+                            )
+                            if title_event is not None:
+                                yield _workspace_sse_payload(
+                                    WorkspaceRunService._build_session_renamed_stream_envelope(run, title_event)
+                                )
+                        return
+
                     try:
                         job_id = await _start_workspace_flow_build(
                             flow_id=persistence_flow_id,
@@ -6364,6 +6493,43 @@ class WorkspaceRunService:
                         since_message_id_or_timestamp=message,
                     ):
                         yield _workspace_sse_payload(envelope)
+
+        # Every completion path converges here, so recording happens once rather than
+        # being duplicated across each _mark_run_completed call site. Only successful
+        # runs are recorded: a failed run's output is not an answer worth reusing.
+        # record() never raises, so it cannot turn a finished run into a failed stream.
+        # Compare by value, not identity: run.status may come back from SQLAlchemy as
+        # the raw string rather than the enum member, and `is` silently fails then.
+        run_status_value = getattr(run.status, "value", run.status)
+        if run_status_value == WorkspaceRunStatus.COMPLETED.value:
+            recorded_entry = await get_answer_cache_service().record(
+                session,
+                current_user,
+                run=run,
+                question=payload.text,
+                answer_text=build_stream_state.accumulated_message_delta_text or None,
+                message_id=message.id,
+                # A run spans many messages; scope evidence to this exchange so the
+                # cached answer only claims sources this question actually read.
+                since=WorkspaceRunService._normalize_datetime(message.timestamp),
+            )
+            # Recording happens after the build has finished streaming, so its
+            # memory.entry.created event has no natural point in the stream. Emitting
+            # it here is what lets an open Memory tab refresh itself: without it the
+            # row lands in the database but the client is never told, and the tab
+            # only catches up when something else forces a refetch (switching tabs).
+            if recorded_entry is not None:
+                memory_event = (
+                    await session.exec(
+                        select(WorkspaceRunEvent)
+                        .where(WorkspaceRunEvent.run_id == run.id)
+                        .where(WorkspaceRunEvent.event_type == "memory.entry.created")
+                        .order_by(col(WorkspaceRunEvent.sequence).desc())
+                        .limit(1)
+                    )
+                ).first()
+                if memory_event is not None:
+                    yield _workspace_sse_payload(WorkspaceRunService._build_run_event_stream_envelope(memory_event))
 
     @staticmethod
     async def _workspace_job_failure_reason(
@@ -6819,10 +6985,10 @@ class WorkspaceRunService:
                     elif terminal_reason == "event_task_done" and state.assistant_message_completed_count > 0:
                         async for envelope in complete_or_fail_after_completed_assistant():
                             yield envelope
-                    elif terminal_reason == "event_task_cancelled" or (
-                        terminal_reason == "event_task_done" and state.assistant_message_completed_count <= 0
-                    ) or (
-                        isinstance(terminal_reason, str) and terminal_reason.lower().endswith("_failed")
+                    elif (
+                        terminal_reason == "event_task_cancelled"
+                        or (terminal_reason == "event_task_done" and state.assistant_message_completed_count <= 0)
+                        or (isinstance(terminal_reason, str) and terminal_reason.lower().endswith("_failed"))
                     ):
                         async for envelope in fail_for_build_task_state(
                             terminal_reason or "build_terminal_without_completed_message",

@@ -27,6 +27,15 @@ export type NormalizeInspectorConversationInput = {
   activeSessionId?: string | null;
   resolvedSourceFlowId?: string | null;
   resolvedSessionId?: string | null;
+  /**
+   * The per-user namespace id that persisted messages are actually stamped with.
+   *
+   * `/monitor/messages/shared` stores and returns rows under a virtual flow id
+   * derived from (user, source flow) rather than the source flow id in the URL, so
+   * a message's `flowId` legitimately differs from `activeSourceFlowId`. Comparing
+   * only against the source id discarded every server-loaded message.
+   */
+  virtualFlowId?: string | null;
   messages: ConversationMessage[];
 };
 
@@ -140,7 +149,7 @@ const isApprovedRole = (
 const toInspectorMessage = (
   message: ConversationMessage,
   activeSessionId: string,
-  activeSourceFlowId: string,
+  acceptedFlowIds: readonly string[],
 ): InspectorConversationMessage | undefined => {
   if (!isApprovedRole(message.role)) {
     return undefined;
@@ -150,7 +159,9 @@ const toInspectorMessage = (
     return undefined;
   }
 
-  if (message.flowId && message.flowId !== activeSourceFlowId) {
+  // A message may be stamped with either the source flow id or the derived virtual
+  // flow id, depending on whether it came from the stream or from persistence.
+  if (message.flowId && !acceptedFlowIds.includes(message.flowId)) {
     return undefined;
   }
 
@@ -190,6 +201,7 @@ export function normalizeInspectorConversation({
   messages,
   resolvedSessionId,
   resolvedSourceFlowId,
+  virtualFlowId,
 }: NormalizeInspectorConversationInput):
   | NormalizedInspectorConversation
   | undefined {
@@ -206,8 +218,13 @@ export function normalizeInspectorConversation({
 
   const activeFlow = normalizeIdentity(activeSourceFlowId);
   const activeSession = normalizeIdentity(activeSessionId);
+  const acceptedFlowIds = [activeFlow, normalizeIdentity(virtualFlowId)].filter(
+    (value) => value.length > 0,
+  );
   const projectedMessages = messages
-    .map((message) => toInspectorMessage(message, activeSession, activeFlow))
+    .map((message) =>
+      toInspectorMessage(message, activeSession, acceptedFlowIds),
+    )
     .filter(
       (message): message is InspectorConversationMessage =>
         message !== undefined,

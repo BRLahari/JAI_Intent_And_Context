@@ -18,6 +18,8 @@ export interface WorkspaceMemoryLedgerRow {
   createdAt: string;
   traceEventId: string | null;
   source?: string | null;
+  /** Tokens this row avoided (reuse) or cost to produce (write). Counts only. */
+  tokensSaved?: number | null;
   metadata?: Record<string, unknown>;
 }
 

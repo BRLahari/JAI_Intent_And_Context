@@ -13,7 +13,6 @@ import { BlockedSection } from "./BlockedSection";
 import { CurrentRunSection } from "./CurrentRunSection";
 import { EvidenceSection } from "./EvidenceSection";
 import { GuardrailsSection } from "./GuardrailsSection";
-import { InspectorConversationSection } from "./InspectorConversationSection";
 import {
   InspectorLocalShellState,
   InspectorNoSessionState,
@@ -25,6 +24,7 @@ import {
   getInspectorTabId,
   InspectorTabs,
 } from "./InspectorTabs";
+import { MemorySection } from "./MemorySection";
 import { OpsSection } from "./OpsSection";
 import { ToolChoiceCard } from "./ToolChoiceCard";
 import { TraceSummarySection } from "./TraceSummarySection";
@@ -49,6 +49,7 @@ type RunInspectorActionState = {
   };
   memory?: {
     isRollingBack?: boolean;
+    rollingBackMemoryEntryId?: string | null;
     isExporting?: boolean;
     error?: Error | string | null;
   };
@@ -141,16 +142,18 @@ export function RunInspectorPanel({
     }
 
     if (activeTab === "memory") {
+      // Ledger only. The conversation transcript that used to render here read the
+      // exact same query as the centre panel, so it was a narrower copy of what the
+      // user was already looking at, and it pushed the ledger out of view. What the
+      // agent remembered, why it was reused, and how to drop it is the one thing
+      // this tab shows that is not visible anywhere else.
       return (
-        <InspectorConversationSection
-          section={
-            sections.conversation ?? {
-              data: undefined,
-              isLoading: false,
-              error: null,
-            }
-          }
+        <MemorySection
+          section={sections.memory}
           theme={theme}
+          actionState={actionState?.memory}
+          onRollbackMemoryRow={actions?.memory?.onRollback}
+          onExportMemoryLedger={actions?.memory?.onExport}
           sessionState={sessionState}
         />
       );

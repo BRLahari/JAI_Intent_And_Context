@@ -194,6 +194,13 @@ class SQLComponent(ComponentWithCache):
             database = _safe_database_name(engine)
             if database:
                 base_metadata["database"] = database
+        # Node id, not a connection string. Answer-cache freshness checks need to reach
+        # the same database this component read, and the URL is a secret that must never
+        # enter evidence; the node id lets the probe resolve it from the flow's own
+        # config through the normal variable service instead.
+        node_id = getattr(self, "_id", None)
+        if isinstance(node_id, str) and node_id.strip():
+            base_metadata["nodeId"] = node_id.strip()
         if not table_names:
             # No resolvable table -- a function call or an expression-only select. Still record the
             # read, but do not invent a source name for it.
