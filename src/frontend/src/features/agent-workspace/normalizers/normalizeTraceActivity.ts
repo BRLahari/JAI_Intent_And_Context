@@ -48,6 +48,9 @@ export type TraceActivityStep = {
   tone: TraceActivityTone;
   offsetLabel: string;
   clockLabel: string;
+  /** 0-based prompt this step belongs to; a session can hold several. */
+  turnIndex: number;
+  durationMs: number;
   durationLabel?: string;
   eventCount: number;
   details: TraceActivityDetail[];
@@ -56,6 +59,9 @@ export type TraceActivityStep = {
 export type TraceActivity = {
   steps: TraceActivityStep[];
   eventCount: number;
+  /** Number of prompts in this session. */
+  turnCount: number;
+  /** Time spent working — the sum of the phases, excluding user idle gaps. */
   totalDurationLabel?: string;
   hasError: boolean;
 };
@@ -83,6 +89,9 @@ const KIND_ORDER: Record<TraceActivityKind, number> = {
 
 /** Run bookkeeping that happens concurrently rather than as a distinct phase. */
 const isSetupKind = (kind: TraceActivityKind) => KIND_ORDER[kind] <= 1;
+
+/** Phases that end a turn; the next prompt after one starts a new turn. */
+const isTerminalKind = (kind: TraceActivityKind) => KIND_ORDER[kind] >= 3;
 
 const MS_PER_SECOND = 1000;
 const MS_PER_MINUTE = 60_000;
@@ -171,10 +180,20 @@ const classifyEvent = (item: TraceTimelineItem): Classification => {
   }
 
   if (eventType === "message.created" || eventType === "message.completed") {
-    if (actor === "user") {
-      return { kind: "received", label: "Request received", tone: "neutral" };
+    // Backend actors are "user" | "assistant" | "tool". Only an explicit
+    // assistant message is the answer — defaulting an unknown actor to the
+    // answer would drop a phase boundary and mis-order the whole feed.
+    if (actor === "assistant") {
+      return { kind: "answer", label: "Wrote the answer", tone: "success" };
     }
-    return { kind: "answer", label: "Wrote the answer", tone: "success" };
+    if (actor === "tool") {
+      return {
+        kind: "working",
+        label: "Working through the request",
+        tone: "active",
+      };
+    }
+    return { kind: "received", label: "Request received", tone: "neutral" };
   }
 
   if (eventType === "message.delta") {
@@ -275,7 +294,7 @@ export const normalizeTraceActivity = (
   timeline: TraceTimelineItem[] = [],
 ): TraceActivity => {
   if (timeline.length === 0) {
-    return { steps: [], eventCount: 0, hasError: false };
+    return { steps: [], eventCount: 0, turnCount: 0, hasError: false };
   }
 
   type Group = {
@@ -283,12 +302,26 @@ export const normalizeTraceActivity = (
     items: TraceTimelineItem[];
     startMs?: number;
     endMs?: number;
+    turnIndex: number;
   };
 
   const groups: Group[] = [];
+  // A session can hold several prompts. Tracking turns keeps a step from
+  // absorbing the user's idle time between one answer and the next prompt.
+  let turnIndex = 0;
+  let turnHasEnded = false;
+
   for (const item of timeline) {
     const classification = classifyEvent(item);
     const timestamp = parseTimestamp(item.time);
+
+    if (turnHasEnded && classification.kind === "received") {
+      turnIndex += 1;
+      turnHasEnded = false;
+    }
+    if (isTerminalKind(classification.kind)) {
+      turnHasEnded = true;
+    }
 
     // Setup events interleave (run.created, status change, message.created,
     // build.started), so consecutive-only grouping alternates phases. Fold
@@ -303,7 +336,10 @@ export const normalizeTraceActivity = (
 
     if (!target && isSetupKind(classification.kind)) {
       for (let index = groups.length - 1; index >= 0; index -= 1) {
-        if (!isSetupKind(groups[index].classification.kind)) {
+        if (
+          groups[index].turnIndex !== turnIndex ||
+          !isSetupKind(groups[index].classification.kind)
+        ) {
           break;
         }
         if (groups[index].classification.kind === classification.kind) {
@@ -320,7 +356,10 @@ export const normalizeTraceActivity = (
         target.endMs = Math.max(target.endMs ?? timestamp, timestamp);
       }
       // A warning or error anywhere in the group should surface on the step.
-      if (classification.tone === "warning" || classification.tone === "error") {
+      if (
+        classification.tone === "warning" ||
+        classification.tone === "error"
+      ) {
         target.classification = classification;
       }
       continue;
@@ -331,22 +370,23 @@ export const normalizeTraceActivity = (
       items: [item],
       startMs: timestamp,
       endMs: timestamp,
+      turnIndex,
     });
   }
 
   const runStartMs = groups.find(
     (group) => group.startMs !== undefined,
   )?.startMs;
-  const runEndMs = [...groups]
-    .reverse()
-    .find((group) => group.endMs !== undefined)?.endMs;
 
   const steps = groups.map((group, index) => {
     // Run to the start of the next phase so single-event steps still show the
     // time they actually occupied, but never shorter than the group's own span
-    // (merged setup phases can overlap the phase that follows).
+    // (merged setup phases can overlap the phase that follows). Only phases in
+    // the same turn count — otherwise the last step of a turn would swallow the
+    // user's idle time until the next prompt.
     const nextStartMs = groups
       .slice(index + 1)
+      .filter((candidate) => candidate.turnIndex === group.turnIndex)
       .map((candidate) => candidate.startMs)
       .filter((value): value is number => value !== undefined)
       .reduce<number | undefined>(
@@ -376,6 +416,8 @@ export const normalizeTraceActivity = (
       tone: group.classification.tone,
       offsetLabel: formatOffsetLabel(offsetMs),
       clockLabel: formatClockLabel(firstItem.time),
+      turnIndex: group.turnIndex,
+      durationMs: durationMs !== undefined && durationMs > 0 ? durationMs : 0,
       durationLabel:
         durationMs !== undefined && durationMs > 0
           ? formatDurationLabel(durationMs)
@@ -395,18 +437,38 @@ export const normalizeTraceActivity = (
     } satisfies TraceActivityStep;
   });
 
-  const totalDurationMs =
-    runStartMs !== undefined && runEndMs !== undefined
-      ? runEndMs - runStartMs
-      : undefined;
+  // Time actually spent working: each turn's own span, summed. Deliberately
+  // not last-event-minus-first-event, which across turns is mostly the user
+  // thinking between prompts and would read as a 48-minute agent run. Summing
+  // step durations instead would double-count the overlap between merged setup
+  // phases, so measure each turn end-to-end.
+  const turnSpans = new Map<number, { start: number; end: number }>();
+  for (const group of groups) {
+    if (group.startMs === undefined || group.endMs === undefined) {
+      continue;
+    }
+    const span = turnSpans.get(group.turnIndex);
+    if (span) {
+      span.start = Math.min(span.start, group.startMs);
+      span.end = Math.max(span.end, group.endMs);
+    } else {
+      turnSpans.set(group.turnIndex, {
+        start: group.startMs,
+        end: group.endMs,
+      });
+    }
+  }
+  const activeDurationMs = [...turnSpans.values()].reduce(
+    (total, span) => total + (span.end - span.start),
+    0,
+  );
 
   return {
     steps,
     eventCount: timeline.length,
+    turnCount: (groups.at(-1)?.turnIndex ?? 0) + 1,
     totalDurationLabel:
-      totalDurationMs !== undefined && totalDurationMs > 0
-        ? formatDurationLabel(totalDurationMs)
-        : undefined,
+      activeDurationMs > 0 ? formatDurationLabel(activeDurationMs) : undefined,
     hasError: steps.some((step) => step.tone === "error"),
   };
 };

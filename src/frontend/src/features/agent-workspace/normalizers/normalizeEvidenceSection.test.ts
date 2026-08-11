@@ -374,6 +374,44 @@ describe("normalizeEvidenceSection", () => {
     expect(redacted?.sourceRows).toHaveLength(2);
   });
 
+  it("leaves document and file names exactly as recorded", () => {
+    // The schema-stripping step is for warehouse object names only. Applied to a filename it splits
+    // on the extension separator and keeps the wrong half, so the SharePoint document
+    // "Testing Sharepoint.docx" was titled "Docx" -- the one part carrying no information.
+    const build = (name: string, sourceType: string) => ({
+      id: `id-${sourceType}`,
+      runId: "run-1",
+      name,
+      nameRedacted: false,
+      sourceType,
+      confidence: null,
+      freshness: "now",
+      metadata: { toolName: "sharepoint.search_documents" },
+      createdAt: "2026-08-07T10:42:53Z",
+    });
+
+    const normalized = normalizeEvidenceSection({
+      summary: {},
+      confidence: null,
+      freshness: null,
+      sources: [],
+      evidenceSources: [
+        build("Testing Sharepoint.docx", "document"),
+        build("Q3 forecast.xlsx", "file"),
+        build("sharepoint.list_sites", "api"),
+      ],
+    } as never);
+
+    expect(normalized?.sourceRows.map((row) => row.name)).toEqual([
+      "Testing Sharepoint.docx",
+      "Q3 forecast.xlsx",
+      "sharepoint.list_sites",
+    ]);
+
+    // The title is already the exact name, so the detail line must not repeat it.
+    expect(normalized?.sourceRows[0].detail).toBe("document · fresh now");
+  });
+
   it("renders qualified table names so a reader can tell the rows apart", () => {
     const build = (name: string) => ({
       id: `id-${name}`,
@@ -418,10 +456,10 @@ describe("normalizeEvidenceSection", () => {
 
     // The schema is not lost, it moves to the detail line.
     expect(normalized?.sourceRows[1].detail).toBe(
-      "amazon_inventory_planning_analytics · table · fresh 1m · ref 44473f62",
+      "amazon_inventory_planning_analytics.load_amazon_vat_transactions_jan_2025 · table · fresh 1m · ref 44473f62",
     );
     expect(normalized?.sourceRows[0].detail).toBe(
-      "information_schema · table · fresh 1m · ref 44473f62",
+      "information_schema.tables · table · fresh 1m · ref 44473f62",
     );
 
     // The freshness panel reuses the same readable names.

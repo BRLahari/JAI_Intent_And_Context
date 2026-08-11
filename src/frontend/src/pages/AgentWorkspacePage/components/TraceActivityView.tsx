@@ -52,6 +52,29 @@ const toneColor = (tone: TraceActivityTone, theme: WorkspaceTheme) => {
   }
 };
 
+/**
+ * "2 prompts · 7 stages · 5.8s worked". The duration is time actually spent
+ * working, so it is labelled "worked" once a session spans several prompts and
+ * the wall-clock span would be mostly user idle time.
+ */
+function buildActivitySummaryLabel(activity: TraceActivity): string {
+  const parts: string[] = [];
+  if (activity.turnCount > 1) {
+    parts.push(`${activity.turnCount} prompts`);
+  }
+  parts.push(
+    `${activity.steps.length} ${activity.steps.length === 1 ? "stage" : "stages"}`,
+  );
+  if (activity.totalDurationLabel) {
+    parts.push(
+      activity.turnCount > 1
+        ? `${activity.totalDurationLabel} worked`
+        : activity.totalDurationLabel,
+    );
+  }
+  return parts.join(" · ");
+}
+
 function ActivityStep({
   step,
   isLast,
@@ -202,9 +225,7 @@ export function TraceActivityView({
           What happened
         </h3>
         <p className="text-[11px]" style={{ color: theme.textTertiary }}>
-          {activity.totalDurationLabel
-            ? `${activity.steps.length} stages · ${activity.totalDurationLabel}`
-            : `${activity.steps.length} stages`}
+          {buildActivitySummaryLabel(activity)}
         </p>
       </header>
       <ol>

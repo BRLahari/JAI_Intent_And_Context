@@ -1699,7 +1699,7 @@ describe("Inspector accessibility", () => {
     expect(retryButtons[1]).toBeEnabled();
   });
 
-  it("keeps Memory rollback and export actions reachable by accessible name while disabling in-flight actions", () => {
+  it("keeps the Memory rollback action reachable by accessible name while disabling in-flight actions", () => {
     const sections = buildInspectorSections();
     // Keep the fixture contract explicit so this accessibility test fails clearly
     // if the normalized Memory section stops providing rollback rows.
@@ -1742,9 +1742,8 @@ describe("Inspector accessibility", () => {
     expect(
       screen.getByRole("button", { name: /rollback memory row/i }),
     ).toBeDisabled();
-    expect(
-      screen.getByRole("button", { name: /export memory ledger/i }),
-    ).toBeDisabled();
+    // The export button is commented out in MemorySection for now; restore this
+    // assertion alongside it.
   });
 
   it("keeps Trace Replay disabled with aria-disabled and prevents click handlers", async () => {

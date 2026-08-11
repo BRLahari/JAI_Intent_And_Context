@@ -72,10 +72,15 @@ const toReadableSourceName = (rawName: string) => {
   return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
 };
 
-const getSourceSchema = (rawName: string) => {
-  const parts = rawName.split(".");
-  return parts.length > 1 ? parts.slice(0, -1).join(".") : undefined;
-};
+// Only warehouse object names are reformatted. A document, file or API name is already what the
+// reader would call it, and the schema-stripping step would mangle it: splitting "Testing
+// Sharepoint.docx" on "." and keeping the last segment titled the SharePoint source "Docx".
+const REFORMATTED_SOURCE_TYPES = new Set<EvidenceSourceType>([
+  "table",
+  "query",
+  "database",
+  "knowledge_base",
+]);
 
 const mapEvidenceSourceType = (value: unknown): EvidenceSourceType => {
   if (
@@ -189,13 +194,18 @@ const mapSourceToRow = (
   const rawName = asString(source.name, "");
   const displayName = source.nameRedacted
     ? "Redacted source"
-    : rawName
-      ? toReadableSourceName(rawName)
-      : "Evidence source";
-  // The schema is dropped from the title but not discarded -- it belongs here, where it can repeat
-  // harmlessly without hiding the part of the name that differs between rows.
-  const schema =
-    source.nameRedacted || !rawName ? undefined : getSourceSchema(rawName);
+    : !rawName
+      ? "Evidence source"
+      : REFORMATTED_SOURCE_TYPES.has(sourceType)
+        ? toReadableSourceName(rawName)
+        : rawName;
+  // The fully qualified name, shown only when the readable title differs from it. Someone checking
+  // a figure needs the exact object to hand to their data team, and "Reorder candidates" is not
+  // something they can look up. Repeating it when the reformat changed nothing would just be noise.
+  const exactName =
+    source.nameRedacted || !rawName || rawName === displayName
+      ? undefined
+      : rawName;
 
   const queryHash = asOptionalString(metadata.queryHash ?? metadata.query_hash);
   // Only state what is actually known. A trailing "conf —" reads as something broken rather than
@@ -203,7 +213,7 @@ const mapSourceToRow = (
   // first 8 characters locate the row, and the untruncated value stays in `metadata` for anyone
   // who needs it.
   const detailParts = [
-    ...(schema ? [schema] : []),
+    ...(exactName ? [exactName] : []),
     sourceType,
     ...(freshnessLabel !== EMPTY_LABEL ? [`fresh ${freshnessLabel}`] : []),
     ...(confidenceLabel !== EMPTY_LABEL ? [`conf ${confidenceLabel}`] : []),

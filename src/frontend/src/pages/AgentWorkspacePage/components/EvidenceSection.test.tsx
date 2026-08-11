@@ -314,7 +314,7 @@ describe("EvidenceSection", () => {
           },
         }}
         theme={workspaceDarkTheme}
-        fallbackRun={{ ...TEST_AGENT_WORKSPACE_RUN, status: "failed" }}
+        fallbackRun={{ ...TEST_AGENT_WORKSPACE_RUN, status: "FAILED" }}
       />,
     );
 

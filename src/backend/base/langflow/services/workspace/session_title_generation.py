@@ -216,9 +216,7 @@ class WorkspaceSessionTitleGenerationService:
                 "session": {
                     "id": locked_run.session_id,
                     "title": title,
-                    "agentName": cls._session_agent_name(
-                        locked_run.metadata_json, first_user_message.session_metadata
-                    ),
+                    "agentName": cls._session_agent_name(locked_run.metadata_json, first_user_message.session_metadata),
                     "timeLabel": "—",
                     "runId": str(locked_run.id),
                     "isDefault": cls._is_default_session(locked_run),
@@ -246,9 +244,7 @@ class WorkspaceSessionTitleGenerationService:
         return default
 
     @classmethod
-    def _session_agent_name(
-        cls, run_metadata: dict[str, Any] | None, message_metadata: dict[str, Any] | None
-    ) -> str:
+    def _session_agent_name(cls, run_metadata: dict[str, Any] | None, message_metadata: dict[str, Any] | None) -> str:
         run_agent_name = cls._metadata_text(run_metadata, "agent_name", "agentName", default="")
         if run_agent_name:
             return run_agent_name
@@ -424,9 +420,7 @@ class WorkspaceSessionTitleGenerationService:
         if not safe_attachments:
             return user_text
         attachment_lines = [f"- {attachment}" for attachment in safe_attachments]
-        return "\n".join(
-            ["User message:", user_text, "", f"Attachments ({len(safe_attachments)}):", *attachment_lines]
-        )
+        return "\n".join(["User message:", user_text, "", f"Attachments ({len(safe_attachments)}):", *attachment_lines])
 
     @classmethod
     def _safe_attachment_metadata(cls, files: list[Any] | None = None) -> list[str]:

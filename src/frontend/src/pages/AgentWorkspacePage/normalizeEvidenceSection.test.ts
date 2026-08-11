@@ -418,10 +418,10 @@ describe("normalizeEvidenceSection", () => {
 
     // The schema is not lost, it moves to the detail line.
     expect(normalized?.sourceRows[1].detail).toBe(
-      "amazon_inventory_planning_analytics · table · fresh 1m · ref 44473f62",
+      "amazon_inventory_planning_analytics.load_amazon_vat_transactions_jan_2025 · table · fresh 1m · ref 44473f62",
     );
     expect(normalized?.sourceRows[0].detail).toBe(
-      "information_schema · table · fresh 1m · ref 44473f62",
+      "information_schema.tables · table · fresh 1m · ref 44473f62",
     );
 
     // The freshness panel reuses the same readable names.

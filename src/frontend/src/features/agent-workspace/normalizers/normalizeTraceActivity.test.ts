@@ -203,7 +203,141 @@ describe("normalizeTraceActivity", () => {
     expect(normalizeTraceActivity([])).toEqual({
       steps: [],
       eventCount: 0,
+      turnCount: 0,
       hasError: false,
+    });
+  });
+
+  describe("multi-turn sessions", () => {
+    // Two prompts in one session with ~17 minutes of user idle between them.
+    const TWO_TURNS: TraceTimelineItem[] = [
+      item({
+        id: "1",
+        time: "2026-08-05T10:00:00.000Z",
+        eventType: "session.promoted",
+      }),
+      item({
+        id: "2",
+        time: "2026-08-05T10:00:00.100Z",
+        eventType: "run.created",
+      }),
+      item({
+        id: "3",
+        time: "2026-08-05T10:00:00.200Z",
+        eventType: "message.created",
+        actor: "user",
+      }),
+      item({
+        id: "4",
+        time: "2026-08-05T10:00:00.400Z",
+        eventType: "run.status.updated",
+        detail: "Run status changed from PENDING to RUNNING",
+      }),
+      item({
+        id: "5",
+        time: "2026-08-05T10:00:00.766Z",
+        eventType: "workspace.build.started",
+      }),
+      item({
+        id: "6",
+        time: "2026-08-05T10:00:01.000Z",
+        eventType: "trace.event.created",
+      }),
+      item({
+        id: "7",
+        time: "2026-08-05T10:00:04.600Z",
+        eventType: "trace.event.created",
+      }),
+      item({
+        id: "8",
+        time: "2026-08-05T10:00:04.700Z",
+        eventType: "run.completed",
+      }),
+      item({
+        id: "9",
+        time: "2026-08-05T10:00:04.800Z",
+        eventType: "run.completed",
+      }),
+      // ── user idles for 17 minutes, then prompts again ──
+      item({
+        id: "10",
+        time: "2026-08-05T10:17:12.000Z",
+        eventType: "session.promoted",
+      }),
+      item({
+        id: "11",
+        time: "2026-08-05T10:17:12.211Z",
+        eventType: "run.created",
+      }),
+      item({
+        id: "12",
+        time: "2026-08-05T10:17:12.650Z",
+        eventType: "workspace.build.started",
+      }),
+      item({
+        id: "13",
+        time: "2026-08-05T10:17:12.973Z",
+        eventType: "trace.event.created",
+      }),
+    ];
+
+    it("does not let the last step of a turn absorb the idle gap before the next prompt", () => {
+      const activity = normalizeTraceActivity(TWO_TURNS);
+      const finished = activity.steps.find((step) => step.kind === "done");
+
+      expect(finished?.durationLabel).toBe("100ms");
+      for (const step of activity.steps) {
+        expect(step.durationMs).toBeLessThan(60_000);
+      }
+    });
+
+    it("reports time worked rather than the session wall-clock span", () => {
+      const activity = normalizeTraceActivity(TWO_TURNS);
+
+      // Wall-clock span is over 17 minutes; actual work is a few seconds.
+      expect(activity.totalDurationLabel).toBe("5.8s");
+    });
+
+    it("numbers turns so each prompt starts a fresh phase sequence", () => {
+      const activity = normalizeTraceActivity(TWO_TURNS);
+
+      expect(activity.turnCount).toBe(2);
+      expect(activity.steps.map((step) => step.turnIndex)).toEqual([
+        0, 0, 0, 0, 1, 1, 1,
+      ]);
+    });
+
+    it("keeps a single-turn run's total equal to its elapsed time", () => {
+      const activity = normalizeTraceActivity(REAL_RUN_TIMELINE);
+
+      expect(activity.turnCount).toBe(1);
+      expect(activity.totalDurationLabel).toBe("16.6s");
+    });
+  });
+
+  describe("message.created actors", () => {
+    it("treats an assistant message as the answer", () => {
+      const activity = normalizeTraceActivity([
+        item({ id: "a", eventType: "message.created", actor: "assistant" }),
+      ]);
+
+      expect(activity.steps[0].kind).toBe("answer");
+    });
+
+    it("treats a tool message as work, not the answer", () => {
+      const activity = normalizeTraceActivity([
+        item({ id: "a", eventType: "message.created", actor: "tool" }),
+      ]);
+
+      expect(activity.steps[0].kind).toBe("working");
+    });
+
+    it("does not claim an actorless message is the answer", () => {
+      const activity = normalizeTraceActivity([
+        item({ id: "a", eventType: "message.created" }),
+      ]);
+
+      expect(activity.steps[0].kind).toBe("received");
     });
   });
 
