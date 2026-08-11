@@ -81,12 +81,37 @@ def _segment(value: Any) -> str:
     return quote(str(value), safe="")
 
 
+def _graph_param_value(value: Any) -> Any:
+    """Render one query value the way Graph expects it.
+
+    Graph takes a list-valued option such as ``$select`` as a single comma-separated
+    string. Passed through as a Python list it is encoded as a repeated parameter --
+    ``$select=id&$select=subject`` -- which Graph rejects with 400.
+
+    A list is the obvious way to express "these fields", and an agent filling the
+    schema sends one, so joining here is the right place to be liberal: the caller's
+    meaning is unambiguous and only the wire format differs.
+    """
+    if isinstance(value, (list, tuple, set)):
+        return ",".join(str(item).strip() for item in value if str(item).strip())
+    return value
+
+
 def _optional_params(payload: Mapping[str, Any], *fields: str) -> dict[str, Any]:
     """Build a Microsoft Graph query mapping from allowed registry fields only."""
     graph_param_names = {"top": "$top", "filter": "$filter", "select": "$select"}
-    return {
-        graph_param_names.get(field, field): payload[field] for field in fields if payload.get(field) not in (None, "")
-    }
+    params: dict[str, Any] = {}
+    for field in fields:
+        raw = payload.get(field)
+        if raw is None or raw == "":
+            continue
+        rendered = _graph_param_value(raw)
+        # An empty list renders to an empty string, which Graph rejects the same way a
+        # blank $select would; drop it rather than send a valueless option.
+        if rendered == "":
+            continue
+        params[graph_param_names.get(field, field)] = rendered
+    return params
 
 
 def _get_value_collection(data: Any) -> list[Any]:
@@ -129,7 +154,7 @@ def _object_result(field: str) -> _GraphResultBuilder:
     return build
 
 
-def _quoted_search_value(value: Any) -> str:
+def _quoted_search_value(value: Any) -> str | None:
     """Wrap a mail search term the way Graph's ``$search`` requires.
 
     Graph rejects an unquoted ``$search`` value that uses KQL field syntax: a bare word
@@ -145,7 +170,13 @@ def _quoted_search_value(value: Any) -> str:
     shortest_quoted_value = 2  # a pair of quotes with nothing between them
     text = str(value).strip()
     if len(text) >= shortest_quoted_value and text.startswith('"') and text.endswith('"'):
-        text = text[1:-1]
+        text = text[1:-1].strip()
+    if not text:
+        # Nothing to search for. Graph rejects an empty $search, so the term is dropped
+        # rather than sent blank: asked for "my latest 5 emails" an agent has no search
+        # term to give and may pass a space or empty quotes, which must mean "no filter",
+        # not a failed request.
+        return None
     escaped = text.replace("\\", "\\\\").replace('"', '\\"')
     return f'"{escaped}"'
 
@@ -154,8 +185,11 @@ def _mail_messages_list_request(payload: Mapping[str, Any]) -> GraphRequest:
     folder_id = payload.get("folder_id")
     path = f"/me/mailFolders/{_segment(folder_id)}/messages" if folder_id else "/me/messages"
     params = _optional_params(payload, "top", "select")
-    if payload.get("query") not in (None, ""):
-        params["$search"] = _quoted_search_value(payload["query"])
+    # Emptiness is decided after normalisation, not before: a query of " " or '""' passes
+    # a bare `not in (None, "")` check but carries no search term.
+    search = _quoted_search_value(payload.get("query")) if payload.get("query") is not None else None
+    if search:
+        params["$search"] = search
     return GraphRequest("GET", path, params)
 
 
