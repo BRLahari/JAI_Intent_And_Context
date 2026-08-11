@@ -161,8 +161,20 @@ export const navigateMicrosoftAuthorizationWindow = (
 export const assignMicrosoftAuthorizationUrl =
   navigateMicrosoftAuthorizationWindow;
 
+/**
+ * Absolute URL to return the browser to once the Microsoft OAuth callback completes.
+ *
+ * The origin is required, not decorative. Microsoft posts the callback to the *backend*
+ * origin, so a bare path is resolved by the browser against that origin instead of the
+ * one the user started from. Where the SPA is served by the backend those are the same
+ * and nobody notices; in split dev (Vite on :3000, API on :7860) the user lands on
+ * :7860/flow/... and gets a JSON 404 from FastAPI.
+ *
+ * The backend only honours a return_url whose host matches the request host or is
+ * loopback, so sending the origin stays within what it already validates.
+ */
 export const buildMicrosoftReturnPath = (): string =>
-  `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  `${window.location.origin}${window.location.pathname}${window.location.search}${window.location.hash}`;
 
 export const getMicrosoftFlowIdFromLocation = (): string | undefined => {
   const match = window.location.pathname.match(/\/flows?\/([^/?#]+)/);

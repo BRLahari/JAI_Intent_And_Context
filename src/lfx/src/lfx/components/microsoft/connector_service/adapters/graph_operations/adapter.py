@@ -129,12 +129,33 @@ def _object_result(field: str) -> _GraphResultBuilder:
     return build
 
 
+def _quoted_search_value(value: Any) -> str:
+    """Wrap a mail search term the way Graph's ``$search`` requires.
+
+    Graph rejects an unquoted ``$search`` value that uses KQL field syntax: a bare word
+    such as ``Sriram`` is accepted, but ``from:Sriram`` returns 400. Quoting is therefore
+    not cosmetic, and it cannot be left to the caller -- ``from:someone`` is exactly what
+    a human or an agent naturally writes into a mail search box.
+
+    Quoting unconditionally is safe because Graph accepts a quoted bare word too. An
+    already-quoted value is unwrapped first so callers who did quote it are not punished
+    with a doubly-quoted term that matches nothing, and any interior quote is escaped so
+    it cannot terminate the string early.
+    """
+    shortest_quoted_value = 2  # a pair of quotes with nothing between them
+    text = str(value).strip()
+    if len(text) >= shortest_quoted_value and text.startswith('"') and text.endswith('"'):
+        text = text[1:-1]
+    escaped = text.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
 def _mail_messages_list_request(payload: Mapping[str, Any]) -> GraphRequest:
     folder_id = payload.get("folder_id")
     path = f"/me/mailFolders/{_segment(folder_id)}/messages" if folder_id else "/me/messages"
     params = _optional_params(payload, "top", "select")
     if payload.get("query") not in (None, ""):
-        params["$search"] = str(payload["query"])
+        params["$search"] = _quoted_search_value(payload["query"])
     return GraphRequest("GET", path, params)
 
 
@@ -339,10 +360,14 @@ def _drive_upload_session_request(payload: Mapping[str, Any]) -> GraphRequest:
     folder_id = payload.get("folder_id")
     name = _segment(payload.get("name"))
     conflict_behavior = str(payload.get("conflict_behavior") or "rename")
+    # Same omission as the folder builder had: with no drive_id this produced
+    # "/drives//..." and Graph rejected it, so uploading to your own OneDrive was
+    # impossible without first discovering your drive id.
+    root = f"/drives/{_segment(drive_id)}" if drive_id else "/me/drive"
     if folder_id:
-        path = f"/drives/{_segment(drive_id)}/items/{_segment(folder_id)}:/{name}:/createUploadSession"
+        path = f"{root}/items/{_segment(folder_id)}:/{name}:/createUploadSession"
     else:
-        path = f"/drives/{_segment(drive_id)}/root:/{name}:/createUploadSession"
+        path = f"{root}/root:/{name}:/createUploadSession"
     return GraphRequest(
         "POST",
         path,
@@ -353,7 +378,15 @@ def _drive_upload_session_request(payload: Mapping[str, Any]) -> GraphRequest:
 def _drive_create_folder_request(payload: Mapping[str, Any]) -> GraphRequest:
     drive_id = payload.get("drive_id")
     parent_id = payload.get("parent_folder_id") or "root"
-    path = f"/drives/{_segment(drive_id)}/items/{_segment(parent_id)}/children"
+    # Every other drive builder falls back to the caller's own drive when no drive_id is
+    # given; this one did not, so it produced "/drives//items/root/children" and Graph
+    # rejected it. Creating a folder in your own OneDrive is the common case and must not
+    # require knowing your drive id first.
+    path = (
+        f"/drives/{_segment(drive_id)}/items/{_segment(parent_id)}/children"
+        if drive_id
+        else f"/me/drive/items/{_segment(parent_id)}/children"
+    )
     return GraphRequest(
         "POST",
         path,
@@ -407,12 +440,15 @@ def _presentation_upload_session_request(payload: Mapping[str, Any]) -> GraphReq
     folder_id = payload.get("folder_id")
     file_name = _segment(payload.get("file_name") or payload.get("name"))
     conflict_behavior = str(payload.get("conflict_behavior") or "rename")
+    # The no-folder case already fell back to the caller's own drive; the with-folder case
+    # did not, so uploading into a known folder of your own OneDrive built "/drives//..."
+    # and was rejected. A folder id without a drive id is the common shape: it is what
+    # create_folder hands back.
+    root = f"/drives/{_segment(drive_id)}" if drive_id else "/me/drive"
     if folder_id:
-        path = f"/drives/{_segment(drive_id)}/items/{_segment(folder_id)}:/{file_name}:/createUploadSession"
-    elif drive_id:
-        path = f"/drives/{_segment(drive_id)}/root:/{file_name}:/createUploadSession"
+        path = f"{root}/items/{_segment(folder_id)}:/{file_name}:/createUploadSession"
     else:
-        path = f"/me/drive/root:/{file_name}:/createUploadSession"
+        path = f"{root}/root:/{file_name}:/createUploadSession"
     return GraphRequest(
         "POST",
         path,
@@ -1254,6 +1290,8 @@ class MicrosoftGraphAdapter(BaseMicrosoftAdapter):
 
         if response.status_code == _HTTP_TOO_MANY_REQUESTS:
             raise RateLimitError(details=_response_error_details(operation, response))
+        if response.is_redirect:
+            response = await self._follow_download_redirect(operation, response, settings)
         if not response.is_success:
             message = "Microsoft Graph request failed."
             raise MicrosoftAdapterError(
@@ -1262,6 +1300,44 @@ class MicrosoftGraphAdapter(BaseMicrosoftAdapter):
                 details=_response_error_details(operation, response),
             )
         return response
+
+    async def _follow_download_redirect(
+        self,
+        operation: str,
+        response: httpx.Response,
+        settings: MicrosoftConnectorSettings,
+    ) -> httpx.Response:
+        """Fetch the pre-authenticated download URL Graph redirects file content to.
+
+        ``/items/{id}/content`` never returns bytes directly: Graph answers 302 with a
+        short-lived storage URL. httpx does not follow redirects by default, so every
+        file read -- ``onedrive.read_file``, ``onedrive.download_file`` and
+        ``sharepoint.read_file`` -- failed on any real file with a bare 302.
+
+        The Authorization header is deliberately not carried over. The target is a
+        different host and the URL already authenticates itself, so forwarding the Graph
+        bearer token would hand a live credential to a service that has no need of it.
+        The location is only trusted as far as requiring HTTPS; it is chosen by Microsoft
+        in an authenticated response, never by the caller.
+        """
+        location = response.headers.get("location")
+        if not location or not str(location).lower().startswith("https://"):
+            message = "Microsoft Graph request failed."
+            raise MicrosoftAdapterError(
+                message,
+                code=MicrosoftErrorCode.MICROSOFT_API_ERROR,
+                details=_response_error_details(operation, response),
+            )
+        try:
+            async with httpx.AsyncClient(timeout=settings.http_timeout_seconds, follow_redirects=True) as client:
+                return await client.get(location)
+        except httpx.HTTPError as exc:
+            message = "Microsoft Graph request failed."
+            raise MicrosoftAdapterError(
+                message,
+                code=MicrosoftErrorCode.MICROSOFT_API_ERROR,
+                details=_http_error_details(operation, exc),
+            ) from exc
 
     async def _upload_drive_file(self, payload: Mapping[str, Any], access_token: str) -> dict[str, Any]:
         """Upload OneDrive content via a fixed Graph upload-session route.
@@ -1288,18 +1364,36 @@ def _http_error_details(operation: str, exc: httpx.HTTPError) -> dict[str, Any]:
     return {"operation": operation}
 
 
+# Graph error codes are a fixed Microsoft vocabulary -- "BadRequest",
+# "ErrorInvalidIdMalformed", "ErrorItemNotFound". Bounded anyway as a belt-and-braces
+# measure against an unexpected server response.
+_MAX_GRAPH_ERROR_CODE = 100
+
+
 def _response_error_details(operation: str, response: httpx.Response) -> dict[str, Any]:
     details: dict[str, Any] = {"operation": operation, "status_code": response.status_code}
     for header in _REQUEST_ID_HEADERS:
         value = response.headers.get(header)
         if value:
             details[header.replace("-", "_")] = value
-    if not {"request_id", "client_request_id"}.issubset(details):
-        _add_request_ids_from_body(details, response)
+    _add_error_details_from_body(details, response)
     return details
 
 
-def _add_request_ids_from_body(details: dict[str, Any], response: httpx.Response) -> None:
+def _add_error_details_from_body(details: dict[str, Any], response: httpx.Response) -> None:
+    """Carry Graph's own diagnosis of the failure into the connector error.
+
+    Without this a rejected request reports only "Microsoft Graph request failed" with a
+    status code, which is not enough to tell a malformed search term from a missing
+    permission from a bad item id -- neither for a developer reading logs nor for an agent
+    deciding whether to retry differently.
+
+    Only ``error.code`` is carried, never ``error.message``. The code is a fixed Microsoft
+    vocabulary and describes the request; the message is free text that can quote request
+    content back, and a Graph 429 has been observed returning a bearer token in it. There
+    is no reliable way to redact an arbitrary secret from prose, so the prose is dropped --
+    the code alone identifies the fault.
+    """
     try:
         body = response.json()
     except ValueError:
@@ -1309,6 +1403,11 @@ def _add_request_ids_from_body(details: dict[str, Any], response: httpx.Response
     error = body.get("error")
     if not isinstance(error, Mapping):
         return
+
+    code = error.get("code")
+    if code:
+        details["graph_error_code"] = str(code)[:_MAX_GRAPH_ERROR_CODE]
+
     inner_error = error.get("innerError") or error.get("innererror")
     for source in (error, inner_error):
         if not isinstance(source, Mapping):

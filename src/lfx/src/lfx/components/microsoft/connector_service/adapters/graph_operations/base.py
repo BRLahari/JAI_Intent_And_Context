@@ -40,6 +40,29 @@ GraphRequestBuilder = Callable[[Mapping[str, Any]], GraphRequest]
 GraphResultBuilder = Callable[[Any], dict[str, Any]]
 
 
+def _response_body(response: Any) -> Any:
+    """Body of a Graph response, or ``{}`` when it has none.
+
+    Graph answers actions that produce no resource -- ``/send``, ``/reply``,
+    ``/forward`` -- with ``202 Accepted`` and an empty body. Parsing that
+    unconditionally raised, and because the exception surfaced after the request had
+    already been accepted, a *sent* email was reported to the caller as a failure. A
+    caller or agent that retries on failure then sends the message twice, which is the
+    one outcome an email integration must never produce.
+
+    Result builders for these operations ignore the body, so an empty mapping is the
+    correct substitute rather than a lossy one.
+    """
+    if not getattr(response, "content", b""):
+        return {}
+    try:
+        return response.json()
+    except ValueError:
+        # A success status with an unparseable body is still a success; the operation's
+        # result builder decides what, if anything, it needed from the payload.
+        return {}
+
+
 @dataclass(frozen=True)
 class SimpleGraphOperation:
     """Handler for operations that map to exactly one Graph request and result shape."""
@@ -49,4 +72,4 @@ class SimpleGraphOperation:
 
     async def execute(self, context: GraphExecutionContext) -> dict[str, Any]:
         response = await context.send(context.operation, self.build_request(context.payload), context.access_token)
-        return self.build_result(response.json())
+        return self.build_result(_response_body(response))

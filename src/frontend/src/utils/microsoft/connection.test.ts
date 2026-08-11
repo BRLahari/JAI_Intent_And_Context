@@ -57,8 +57,18 @@ describe("Microsoft connection helpers", () => {
     );
 
     expect(buildMicrosoftReturnPath()).toBe(
-      "/flows/flow-3?tab=playground&slot=default#connections",
+      `${window.location.origin}/flows/flow-3?tab=playground&slot=default#connections`,
     );
+  });
+
+  it("returns an absolute url so the OAuth callback cannot redirect to the API origin", () => {
+    window.history.pushState({}, "", "/flow/flow-4");
+
+    // Regression: a bare path is resolved against whichever origin the browser is on
+    // when the callback lands, which is the backend, not the app.
+    const returnPath = buildMicrosoftReturnPath();
+    expect(returnPath.startsWith("/")).toBe(false);
+    expect(new URL(returnPath).pathname).toBe("/flow/flow-4");
   });
 
   it("detects and triggers missing permission refresh permissions", () => {
@@ -74,7 +84,7 @@ describe("Microsoft connection helpers", () => {
     expect(triggerMicrosoftRefreshPermissions(response, trigger)).toBe(true);
     expect(trigger).toHaveBeenCalledWith({
       flow_id: "flow-1",
-      return_url: "/flow/flow-1",
+      return_url: `${window.location.origin}/flow/flow-1`,
     });
   });
 });

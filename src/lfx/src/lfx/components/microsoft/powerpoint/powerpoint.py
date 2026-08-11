@@ -8,6 +8,7 @@ from lfx.components.microsoft._shared.component_client import build_component_co
 from lfx.components.microsoft._shared.errors import INVALID_INPUT, MicrosoftConnectorError
 from lfx.components.microsoft._shared.sanitization import sanitize_secret_fields
 from lfx.components.microsoft._shared.schemas import MicrosoftError, MicrosoftInvokeResponse
+from lfx.components.microsoft._shared.tool_metadata import microsoft_tool_description, microsoft_tool_name
 from lfx.components.microsoft.connector_service.powerpoint.placeholders import (
     extract_placeholder_names,
     validate_no_unsafe_refs,
@@ -107,12 +108,16 @@ class PowerPointComponent(Component):
             info="Non-secret Microsoft connection slot or alias to resolve for this flow.",
             advanced=True,
         ),
+        # Only the operation and its arguments are the agent's to choose. See the note in
+        # outlook_mail.py. `content` additionally stays off tool mode: it is inline file bytes,
+        # which this component's own guidance says must not be stored in flow JSON.
         DropdownInput(
             name="operation",
             display_name="Operation",
             options=_OPERATIONS,
             value=_OPERATIONS[0],
             info="Registered PowerPoint operation to invoke.",
+            tool_mode=True,
         ),
         StrInput(name="query", display_name="Search Query", advanced=True),
         StrInput(name="drive_id", display_name="Drive ID", advanced=True),
@@ -164,12 +169,13 @@ class PowerPointComponent(Component):
                 "file bytes/base64 in flow JSON."
             ),
         ),
-        DictInput(name="params", display_name="Query Parameters", value={}, advanced=True),
+        DictInput(name="params", display_name="Query Parameters", value={}, advanced=True, tool_mode=True),
         DictInput(
             name="body",
             display_name="Body",
             value={},
             info="Allowed operation fields only; URLs, hosts, paths, headers, and tokens are rejected by the service.",
+            tool_mode=True,
         ),
         DictInput(
             name="confirmation",
@@ -258,6 +264,18 @@ class PowerPointComponent(Component):
                 error=MicrosoftError(code=INVALID_INPUT, message=exc.message, details=exc.details),
             )
         return None
+
+    async def _get_tools(self) -> list:
+        # Without an explicit name every Microsoft component's tool is called
+        # "run_operation", so attaching more than one to an agent produces a set of
+        # identically named tools. Name and describe it from the registry instead.
+        from lfx.custom.custom_component.component import get_component_toolkit
+
+        return get_component_toolkit()(component=self).get_tools(
+            tool_name=microsoft_tool_name("powerpoint"),
+            tool_description=microsoft_tool_description(_OPERATIONS),
+            callbacks=self.get_langchain_callbacks(),
+        )
 
     def _client(self):
         connection = _as_dict(getattr(self, "microsoft_connection", None))
