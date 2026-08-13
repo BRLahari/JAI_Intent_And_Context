@@ -177,7 +177,9 @@ OPERATION_SPECS: tuple[OperationSpec, ...] = (
         RiskLevel.READ,
         OperationPhase.PHASE_1,
         ("Calendars.Read",),
-        "List Outlook calendar events.",
+        "List Outlook calendar events. Omit calendar_id for the user's own calendar. "
+        "Give both start and end as ISO 8601 to restrict to a date range; a range also "
+        "expands recurring meetings into their individual occurrences.",
         request_fields=("calendar_id", "start", "end", "top"),
         response_fields=("events", "next_link"),
     ),
@@ -376,8 +378,11 @@ OPERATION_SPECS: tuple[OperationSpec, ...] = (
         RiskLevel.READ,
         OperationPhase.PHASE_1,
         ("Team.ReadBasic.All",),
-        "List Microsoft Teams teams.",
-        request_fields=("top", "filter"),
+        "List the teams the signed-in user belongs to.",
+        # `filter` is gone because Graph's /me/joinedTeams accepts no OData options at all;
+        # advertising it invited a request that could only ever fail. `top` stays because
+        # the adapter applies it to the response instead of asking Graph to.
+        request_fields=("top",),
         response_fields=("teams",),
     ),
     _spec(

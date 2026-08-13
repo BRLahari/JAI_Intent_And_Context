@@ -23,6 +23,9 @@ from lfx.components.microsoft.connector_service.adapters.graph_operations.base i
     GraphRequest,
     SimpleGraphOperation,
 )
+from lfx.components.microsoft.connector_service.adapters.graph_operations.base import (
+    _response_body as _graph_response_body,
+)
 from lfx.components.microsoft.connector_service.adapters.graph_operations.registry import (
     get_graph_operation_handler,
     list_graph_live_operation_names,
@@ -147,6 +150,37 @@ def _collection_result(field: str) -> _GraphResultBuilder:
     return build
 
 
+@dataclass(frozen=True)
+class _JoinedTeamsOperation:
+    """List the caller's teams, limiting the result here rather than at Graph.
+
+    ``/me/joinedTeams`` is a navigation property, not a queryable collection: it rejects
+    OData options outright instead of ignoring them, so a request carrying ``$top`` came
+    back 400. That made "what teams am I in?" fail for any caller who supplied a limit --
+    which an agent does by default, since the operation advertises the field.
+
+    Dropping the field from the registry was the obvious fix and the wrong one: every
+    operation is required to declare its request fields, and an operation that quietly
+    accepts a limit it never applies is worse than one that has none. So the limit is
+    honoured after the response instead. The list is a single user's team memberships, so
+    it arrives whole regardless and slicing locally costs nothing.
+    """
+
+    async def execute(self, context: GraphExecutionContext) -> dict[str, Any]:
+        response = await context.send(
+            context.operation, GraphRequest("GET", "/me/joinedTeams"), context.access_token
+        )
+        teams = _get_value_collection(_graph_response_body(response))
+        limit = context.payload.get("top")
+        try:
+            count = int(limit)
+        except (TypeError, ValueError):
+            count = 0
+        if count > 0:
+            teams = teams[:count]
+        return {"teams": teams}
+
+
 def _object_result(field: str) -> _GraphResultBuilder:
     def build(data: Any) -> dict[str, Any]:
         return {field: dict(data) if isinstance(data, Mapping) else data}
@@ -201,14 +235,86 @@ def _mail_message_get_request(payload: Mapping[str, Any]) -> GraphRequest:
     )
 
 
+# Words a caller uses to mean "the default calendar" rather than to identify one. An agent
+# reaches for "primary" in particular because that is Google Calendar's id for the default
+# calendar; Microsoft Graph has no such id and rejects it with ErrorInvalidIdMalformed, so
+# "what is on my calendar this week" failed outright. A real Graph calendar id is a long
+# opaque string, never one of these words, so treating them as "unspecified" cannot shadow
+# a genuine calendar.
+_DEFAULT_CALENDAR_ALIASES = frozenset(
+    {"primary", "default", "defaultcalendar", "default calendar", "calendar", "me", "my", "mine", "my calendar"}
+)
+
+
+def _optional_calendar_id(payload: Mapping[str, Any]) -> str | None:
+    """Return the caller's calendar id, or None to address the signed-in user's default.
+
+    Returning None routes to ``/me/events``, which is what the caller meant. Anything that
+    is not a recognised placeholder is passed through untouched, so a caller who supplies a
+    real id -- or a wrong one -- still gets Graph's own answer rather than a silent
+    redirection to the wrong calendar.
+    """
+    raw = payload.get("calendar_id")
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text or text.casefold() in _DEFAULT_CALENDAR_ALIASES:
+        return None
+    return text
+
+
+def _calendar_datetime(value: Any) -> str | None:
+    """Normalise one end of a requested date range for Graph."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
 def _calendar_events_list_request(payload: Mapping[str, Any]) -> GraphRequest:
-    calendar_id = payload.get("calendar_id")
-    path = f"/me/calendars/{_segment(calendar_id)}/events" if calendar_id else "/me/events"
-    return GraphRequest("GET", path, _optional_params(payload, "top", "start", "end"))
+    """List events, filtering by date range on the server when one is given.
+
+    ``start`` and ``end`` used to be handed to ``_optional_params``, which knows how to
+    render ``top``/``filter``/``select`` and passes anything else through under its own
+    name. Graph's ``/me/events`` has no ``start`` or ``end`` option, so it ignored both and
+    returned an arbitrary page of the mailbox: asking for one day returned events spanning
+    three months. Nothing errored, so the caller could only tell by reading the dates --
+    and an agent summarising the result would confidently answer from the wrong events, or
+    miss real ones that fell outside the page entirely.
+
+    A range therefore goes to ``/calendarView``, which is the endpoint that accepts one.
+    It also expands a recurring series into its individual instances; ``/me/events``
+    returns only the series master, so a weekly stand-up was previously invisible on any
+    given day. Results are ordered by start time because the question behind this operation
+    is almost always chronological.
+
+    With only one bound there is no valid ``calendarView`` call -- it requires both -- so
+    that case filters ``/me/events`` instead rather than inventing the missing side.
+    """
+    calendar_id = _optional_calendar_id(payload)
+    base = f"/me/calendars/{_segment(calendar_id)}" if calendar_id else "/me"
+    start = _calendar_datetime(payload.get("start"))
+    end = _calendar_datetime(payload.get("end"))
+    params = _optional_params(payload, "top", "select")
+
+    if start and end:
+        return GraphRequest(
+            "GET",
+            f"{base}/calendarView",
+            {"startDateTime": start, "endDateTime": end, "$orderby": "start/dateTime", **params},
+        )
+
+    if start or end:
+        field, operator, bound = ("start", "ge", start) if start else ("end", "le", end)
+        # Graph compares the naked local datetime here, so a trailing zone marker is dropped.
+        params["$filter"] = f"{field}/dateTime {operator} '{str(bound).rstrip('Zz')}'"
+        params["$orderby"] = "start/dateTime"
+
+    return GraphRequest("GET", f"{base}/events", params)
 
 
 def _calendar_event_get_request(payload: Mapping[str, Any]) -> GraphRequest:
-    calendar_id = payload.get("calendar_id")
+    calendar_id = _optional_calendar_id(payload)
     event_id = _segment(payload.get("event_id"))
     path = f"/me/calendars/{_segment(calendar_id)}/events/{event_id}" if calendar_id else f"/me/events/{event_id}"
     return GraphRequest("GET", path)
@@ -321,20 +427,20 @@ def _event_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _calendar_event_create_request(payload: Mapping[str, Any]) -> GraphRequest:
-    calendar_id = payload.get("calendar_id")
+    calendar_id = _optional_calendar_id(payload)
     path = f"/me/calendars/{_segment(calendar_id)}/events" if calendar_id else "/me/events"
     return GraphRequest("POST", path, body=_event_payload(payload))
 
 
 def _calendar_event_update_request(payload: Mapping[str, Any]) -> GraphRequest:
-    calendar_id = payload.get("calendar_id")
+    calendar_id = _optional_calendar_id(payload)
     event_id = _segment(payload.get("event_id"))
     path = f"/me/calendars/{_segment(calendar_id)}/events/{event_id}" if calendar_id else f"/me/events/{event_id}"
     return GraphRequest("PATCH", path, body=_event_payload(payload))
 
 
 def _calendar_event_cancel_request(payload: Mapping[str, Any]) -> GraphRequest:
-    calendar_id = payload.get("calendar_id")
+    calendar_id = _optional_calendar_id(payload)
     event_id = _segment(payload.get("event_id"))
     path = (
         f"/me/calendars/{_segment(calendar_id)}/events/{event_id}/cancel"
@@ -816,10 +922,7 @@ _GRAPH_OPERATIONS: Mapping[str, SimpleGraphOperation] = {
     "onedrive.upload_file": _UploadSessionOperation(),
     "onedrive.create_folder": SimpleGraphOperation(_drive_create_folder_request, _object_result("folder")),
     "onedrive.remove_file": SimpleGraphOperation(_drive_delete_request, lambda _data: {"removed": True}),
-    "teams.list_teams": SimpleGraphOperation(
-        lambda payload: GraphRequest("GET", "/me/joinedTeams", _optional_params(payload, "top", "filter")),
-        _collection_result("teams"),
-    ),
+    "teams.list_teams": _JoinedTeamsOperation(),
     "teams.list_channels": SimpleGraphOperation(
         lambda payload: GraphRequest("GET", f"/teams/{_segment(payload.get('team_id'))}/channels"),
         _collection_result("channels"),
