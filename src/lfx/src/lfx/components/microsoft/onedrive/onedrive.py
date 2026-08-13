@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from lfx.components.microsoft._shared.component_client import build_component_connector_client
+from lfx.components.microsoft._shared.evidence import emit_operation_evidence
 from lfx.components.microsoft._shared.sanitization import sanitize_secret_fields
 from lfx.components.microsoft._shared.tool_metadata import microsoft_tool_description, microsoft_tool_name
 from lfx.custom import Component
@@ -22,6 +23,16 @@ _OPERATIONS = [
     "onedrive.remove_file",
     "onedrive.index_folder_for_rag",
 ]
+
+
+# Only reads become evidence: a write is not a source for an answer, and the connector's
+# audit trail and confirmation handshake already cover it. Operations absent from this map
+# emit nothing, so the map doubles as the allowlist.
+_EVIDENCE_SOURCE_TYPES = {
+    "onedrive.list_folder": "api",
+    "onedrive.search_files": "document",
+    "onedrive.read_file": "document",
+}
 
 
 def _as_dict(value: Any) -> dict[str, Any]:
@@ -91,7 +102,9 @@ class OneDriveComponent(Component):
             body=sanitize_secret_fields(_as_dict(self.body)),
             confirmation=sanitize_secret_fields(_as_dict(self.confirmation)) or None,
         )
-        data = Data(data=sanitize_secret_fields(response.model_dump(mode="json")))
+        payload = sanitize_secret_fields(response.model_dump(mode="json"))
+        await emit_operation_evidence(payload, str(getattr(self, "operation", "") or ""), _EVIDENCE_SOURCE_TYPES)
+        data = Data(data=payload)
         self.status = data
         return data
 

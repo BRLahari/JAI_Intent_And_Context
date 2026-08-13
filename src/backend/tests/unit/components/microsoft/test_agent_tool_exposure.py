@@ -19,13 +19,22 @@ from __future__ import annotations
 
 import pytest
 from lfx.components.microsoft._shared.tool_metadata import microsoft_tool_description, microsoft_tool_name
+from lfx.components.microsoft.calendar.calendar import _CALENDAR_OPERATIONS, OutlookCalendarComponent
+from lfx.components.microsoft.excel.excel import _OPERATIONS as EXCEL_OPERATIONS
+from lfx.components.microsoft.excel.excel import ExcelComponent
 from lfx.components.microsoft.onedrive.onedrive import _OPERATIONS as ONEDRIVE_OPERATIONS
 from lfx.components.microsoft.onedrive.onedrive import OneDriveComponent
 from lfx.components.microsoft.outlook_mail.outlook_mail import _OUTLOOK_OPERATIONS, OutlookMailComponent
+from lfx.components.microsoft.planner.planner import _OPERATIONS as PLANNER_OPERATIONS
+from lfx.components.microsoft.planner.planner import PlannerComponent
 from lfx.components.microsoft.powerpoint.powerpoint import _OPERATIONS as POWERPOINT_OPERATIONS
 from lfx.components.microsoft.powerpoint.powerpoint import PowerPointComponent
 from lfx.components.microsoft.sharepoint.sharepoint import _OPERATIONS as SHAREPOINT_OPERATIONS
 from lfx.components.microsoft.sharepoint.sharepoint import SharePointComponent
+from lfx.components.microsoft.teams.teams import _OPERATIONS as TEAMS_OPERATIONS
+from lfx.components.microsoft.teams.teams import MicrosoftTeamsComponent
+from lfx.components.microsoft.todo.todo import _OPERATIONS as TODO_OPERATIONS
+from lfx.components.microsoft.todo.todo import ToDoComponent
 
 # The inputs an agent is allowed to fill. Anything else reaching the model's schema is a
 # defect, so this is an exact set rather than a subset check.
@@ -41,6 +50,11 @@ TOOL_COMPONENTS = [
     (OneDriveComponent, "onedrive", ONEDRIVE_OPERATIONS),
     (SharePointComponent, "sharepoint", SHAREPOINT_OPERATIONS),
     (PowerPointComponent, "powerpoint", POWERPOINT_OPERATIONS),
+    (OutlookCalendarComponent, "calendar", _CALENDAR_OPERATIONS),
+    (ExcelComponent, "excel", EXCEL_OPERATIONS),
+    (PlannerComponent, "planner", PLANNER_OPERATIONS),
+    (MicrosoftTeamsComponent, "teams", TEAMS_OPERATIONS),
+    (ToDoComponent, "todo", TODO_OPERATIONS),
 ]
 TOOL_COMPONENT_PARAMS = [pytest.param(*case, id=case[1]) for case in TOOL_COMPONENTS]
 

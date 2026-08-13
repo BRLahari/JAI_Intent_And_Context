@@ -33,6 +33,17 @@ _CONFIRMATION_NOTE = (
     "You cannot approve it yourself."
 )
 
+# Identifiers are plumbing. Asked which teams they belonged to, the model answered with two
+# raw GUIDs, because that was the only field distinguishing two identically named teams --
+# technically accurate and useless to the person reading it. The identifiers still have to
+# be carried between calls, so the instruction is about what to *show*, not what to keep.
+_IDENTIFIER_PRESENTATION_NOTE = (
+    "Identifiers are for your own use in later calls. Never show a raw id, GUID or URL to "
+    "the user: refer to each item by its name, subject or title. When two items share a "
+    "name, tell the user they are distinct and separate them by something they can "
+    "recognise -- a date, a folder, an owner, a description -- rather than by pasting an id."
+)
+
 
 def microsoft_tool_name(application: str) -> str:
     """Stable, unique tool name for an application component.
@@ -75,6 +86,7 @@ def microsoft_tool_description(operations: Sequence[str]) -> str:
         "(for example the `id` of a message from a search result). It is never a "
         "position in a list you showed the user, and never a person's name -- if you do "
         "not have the identifier, search for it first. "
+        f"{_IDENTIFIER_PRESENTATION_NOTE} "
         "Available operations:"
     )
     parts = [header, *lines]
