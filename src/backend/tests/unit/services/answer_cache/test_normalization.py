@@ -95,3 +95,47 @@ class TestTtlForClass:
 class TestBuildScopeKey:
     def test_is_per_user_in_v1(self):
         assert build_scope_key("abc") == "user:abc"
+
+
+class TestPersonalPhrasingIsNotUncacheable:
+    """"my" must not exclude a question from the ledger.
+
+    Personal isolation is the scope key's job -- `user:{uuid}` sits inside both the unique
+    constraint and the vector filter -- so the word bought no safety. It did exclude every
+    Microsoft 365 question, since they are all about *my* mailbox or *my* drive, which left
+    the Memory tab permanently empty for those tools.
+    """
+
+    @pytest.mark.parametrize(
+        ("question", "expected"),
+        [
+            ("Get my latest 5 emails", QuestionClass.OPERATIONAL),
+            ("What files are in my OneDrive?", QuestionClass.OPERATIONAL),
+            ("Find PowerPoint presentations in my OneDrive", QuestionClass.OPERATIONAL),
+            ("What are my top suppliers by reorder count?", QuestionClass.OPERATIONAL),
+        ],
+    )
+    def test_personal_questions_are_classified_not_discarded(self, question, expected):
+        assert classify_question(question) == expected
+
+    @pytest.mark.parametrize(
+        "question",
+        [
+            "Summarise what I asked earlier",
+            "What did we ask last time?",
+            "Repeat my previous question",
+            "Summarize what you told me yesterday",
+        ],
+    )
+    def test_genuinely_self_referential_questions_stay_uncacheable(self, question):
+        # These depend on conversation history rather than on data, so replaying them is
+        # meaningless regardless of who asks.
+        assert classify_question(question) == QuestionClass.UNCACHEABLE
+
+    def test_time_relative_personal_questions_get_a_short_ttl_not_forever(self):
+        # "latest" is what makes this volatile, and it is caught by the operational
+        # markers, so the answer expires in hours rather than being kept for 90 days.
+        assert ttl_for_class(classify_question("Get my latest 5 emails")) == timedelta(hours=4)
+
+    def test_definitional_questions_are_unaffected(self):
+        assert classify_question("How is stockout risk calculated?") == QuestionClass.DEFINITIONAL

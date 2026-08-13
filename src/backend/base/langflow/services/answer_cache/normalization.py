@@ -100,7 +100,17 @@ TTL_BY_CLASS: dict[QuestionClass, timedelta | None] = {
 # Ordered most-restrictive first: a question that trips an uncacheable marker is
 # uncacheable even if it also looks definitional.
 _UNCACHEABLE_MARKERS = (
-    "my ",
+    # "my " is deliberately absent. It was here to keep personal questions out of reuse,
+    # but that job belongs to the scope key: `user:{uuid}` is inside both the unique
+    # constraint and the vector filter, so one person's answer is unreachable to another
+    # whatever the wording. Treating the word as a marker bought no safety and silently
+    # excluded an entire domain -- every Microsoft 365 question is about *my* mailbox or
+    # *my* drive, so nothing from Outlook, OneDrive, SharePoint or PowerPoint was ever
+    # recorded, and the Memory tab stayed empty for them.
+    #
+    # Time-sensitivity, the real reason "my latest emails" must not be replayed, is caught
+    # by the operational markers below ("latest", "recent", "now", "today"), which give a
+    # 4-hour TTL rather than silence.
     "i asked",
     "we asked",
     "last time",

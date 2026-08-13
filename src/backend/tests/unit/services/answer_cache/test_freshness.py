@@ -44,7 +44,11 @@ def _register_test_probes():
 class TestBuiltInRegistration:
     @pytest.mark.parametrize(
         "source_type",
-        ["table", "query", "knowledge_base", "sharepoint_item", "onedrive"],
+        # These are the source types components actually emit. "sharepoint_item" and
+        # "onedrive" used to be listed here, which made this test assert a bug: the
+        # Microsoft probe registered names no component has ever emitted, so it never ran
+        # and Microsoft sources fell through to "no_registered_probe".
+        ["table", "query", "knowledge_base", "api", "document"],
     )
     def test_shipped_source_types_are_registered(self, source_type):
         assert source_type in registered_source_types()

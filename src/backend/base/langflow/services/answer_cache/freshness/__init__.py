@@ -19,19 +19,19 @@ from .base import (
     registered_source_types,
 )
 from .knowledge import KnowledgeBaseFreshnessProbe
-from .sharepoint import SharePointFreshnessProbe
+from .microsoft import MicrosoftFreshnessProbe
 from .sql import SqlFreshnessProbe, UnprobeableQueryProbe
 
 register_probe(SqlFreshnessProbe())
 register_probe(UnprobeableQueryProbe())
 register_probe(KnowledgeBaseFreshnessProbe())
-register_probe(SharePointFreshnessProbe())
+register_probe(MicrosoftFreshnessProbe())
 
 __all__ = [
     "FreshnessProbe",
     "FreshnessResult",
     "KnowledgeBaseFreshnessProbe",
-    "SharePointFreshnessProbe",
+    "MicrosoftFreshnessProbe",
     "SourceRef",
     "SqlFreshnessProbe",
     "UnprobeableQueryProbe",
