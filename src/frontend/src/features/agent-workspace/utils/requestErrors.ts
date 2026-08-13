@@ -53,3 +53,45 @@ export const asDisplayableQueryError = (
   }
   return error instanceof Error ? error : null;
 };
+
+/**
+ * True when a request never reached the server: the backend was restarting, the machine
+ * slept, the network dropped. There is no HTTP status because there was no response.
+ *
+ * Distinguished from a server error on purpose. A 500 will keep being a 500 however many
+ * times it is asked, but an unreachable backend becomes reachable again, so this is the
+ * only class of failure worth waiting out.
+ */
+export const isTransientNetworkError = (error: unknown): boolean => {
+  if (isRequestCancellationError(error)) {
+    return false;
+  }
+  // Identified by axios's code alone, never by the message. "Network Error" is a string
+  // any thrown Error can carry, and matching on it made every such failure retryable --
+  // which turned error-path tests into multi-second waits and hid real assertions behind
+  // backoff. The code is set only when a request genuinely got no response.
+  return getErrorStringProperty(error, "code") === "ERR_NETWORK";
+};
+
+/** Attempts spread over roughly a minute, which outlasts a backend restart. */
+const MAX_NETWORK_RETRIES = 8;
+
+/**
+ * Retry policy for the inspector's read queries.
+ *
+ * Without it a backend restart leaves every tab showing "Network Error" for ever: React
+ * Query's default three attempts are exhausted within seconds, well before the server is
+ * back, and these queries disable refetch-on-focus, so nothing ever asks again. The user
+ * is left clicking Retry on each tab in turn.
+ *
+ * Only unreachable-backend failures are retried. A 4xx or 5xx is surfaced immediately,
+ * because repeating it would just delay showing a real problem.
+ */
+export const retryOnTransientNetworkError = (
+  failureCount: number,
+  error: unknown,
+): boolean => isTransientNetworkError(error) && failureCount < MAX_NETWORK_RETRIES;
+
+/** Backoff capped so recovery stays prompt once the backend is listening again. */
+export const transientNetworkRetryDelay = (attemptIndex: number): number =>
+  Math.min(1000 * 2 ** attemptIndex, 10_000);

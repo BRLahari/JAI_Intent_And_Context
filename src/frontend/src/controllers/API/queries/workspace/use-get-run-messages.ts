@@ -4,6 +4,10 @@ import type { useQueryFunctionType } from "@/types/api";
 import { api } from "../../api";
 import { getURL } from "../../helpers/constants";
 import { UseRequestProcessor } from "../../services/request-processor";
+import {
+  retryOnTransientNetworkError,
+  transientNetworkRetryDelay,
+} from "@/features/agent-workspace/utils/requestErrors";
 
 export interface WorkspaceRunMessageRead {
   id: string;
@@ -67,6 +71,8 @@ export const useGetWorkspaceRunMessages: useQueryFunctionType<
       {
         enabled: !!params.runId && (options?.enabled ?? true),
         refetchOnWindowFocus: false,
+        retry: retryOnTransientNetworkError,
+        retryDelay: transientNetworkRetryDelay,
         ...options,
       },
     );

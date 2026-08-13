@@ -8,6 +8,10 @@ import type {
   WorkspaceStageStatus,
 } from "./use-get-run-detail";
 import type { WorkspaceRunStatus } from "./use-post-create-run";
+import {
+  retryOnTransientNetworkError,
+  transientNetworkRetryDelay,
+} from "@/features/agent-workspace/utils/requestErrors";
 
 export interface WorkspaceRunTopBarStage {
   id: string;
@@ -68,6 +72,8 @@ export const useGetWorkspaceRunTopBar: useQueryFunctionType<
     getWorkspaceRunTopBarFn,
     {
       refetchOnWindowFocus: false,
+      retry: retryOnTransientNetworkError,
+      retryDelay: transientNetworkRetryDelay,
       ...options,
       enabled: !!params.runId && (options?.enabled ?? true),
     },

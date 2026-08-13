@@ -15,6 +15,10 @@ import type {
 } from "./use-get-run-ops";
 import type { WorkspaceTraceRawEvent } from "./use-get-run-trace";
 import type { WorkspaceRunStatus } from "./use-post-create-run";
+import {
+  retryOnTransientNetworkError,
+  transientNetworkRetryDelay,
+} from "@/features/agent-workspace/utils/requestErrors";
 
 export type WorkspaceStageStatus = "DONE" | "ACTIVE" | "PENDING" | "BLOCKED";
 
@@ -158,6 +162,8 @@ export const useGetWorkspaceRunDetail: useQueryFunctionType<
     {
       enabled: !!params.runId && (options?.enabled ?? true),
       refetchOnWindowFocus: false,
+      retry: retryOnTransientNetworkError,
+      retryDelay: transientNetworkRetryDelay,
       ...options,
     },
   );
