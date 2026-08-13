@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import pytest
-
 from lfx.components.microsoft._shared.component_connection import (
     require_resolved_connection_id,
     resolve_microsoft_connection,

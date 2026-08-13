@@ -9,7 +9,6 @@ from unittest.mock import patch
 import orjson
 import pytest
 
-
 SCRIPT_PATH = Path(__file__).parent.parent.parent.parent / "scripts" / "build_component_index.py"
 
 
