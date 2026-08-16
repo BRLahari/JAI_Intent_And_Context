@@ -13,6 +13,7 @@ from lfx.components.microsoft._shared.confirmation import ConfirmationStatus
 from lfx.components.microsoft._shared.errors import MicrosoftConnectorError, MicrosoftErrorCode
 from lfx.components.microsoft._shared.operation_phase import OperationPhase
 from lfx.components.microsoft._shared.permissions import has_implied_scope
+from lfx.components.microsoft._shared.resources import consent_family_for, consent_group_members
 from lfx.components.microsoft._shared.risk import RiskLevel
 from lfx.components.microsoft._shared.schemas import (
     MicrosoftConnectionCreateRequest,
@@ -717,8 +718,11 @@ def _consent_api_family(applications: list[str]) -> ApiFamily:
     # identity checks downstream (``family is ApiFamily.DATAVERSE_WEB_API``) silently fail
     # and the mixed-resource guard raises AttributeError on ``.value`` -- a 500 where the
     # whole point was to return an explanatory 400.
+    # Grouped by the Entra application that grants them, not by API family. Power BI and
+    # Fabric are one application, so a slot holding both components is a single legitimate
+    # consent -- grouping by family refused it, which made such a slot unconnectable.
     families = {
-        ApiFamily(_APPLICATION_API_FAMILIES[application])
+        consent_family_for(_APPLICATION_API_FAMILIES[application])
         for application in applications
         if application in _APPLICATION_API_FAMILIES
     }
@@ -876,7 +880,11 @@ def _qualify_scopes(scopes: list[str], api_family: ApiFamily) -> list[str]:
         )
     # OIDC scopes rather than REQUIRED_BASE_SCOPES: the latter carries User.Read, a Graph
     # permission, and letting it through makes a Power BI request span two resources.
-    owned = set(SCOPES_BY_API_FAMILY.get(api_family, ())) | set(OIDC_SCOPES)
+    # Every family the same Entra application grants, so a combined Power BI + Fabric
+    # consent keeps Fabric's Item.* scopes instead of filtering them out as foreign.
+    owned = set(OIDC_SCOPES)
+    for family in consent_group_members(api_family):
+        owned |= set(SCOPES_BY_API_FAMILY.get(family, ()))
     return [
         resource_qualified_scope(api_family, scope, environment_url=environment_url)
         for scope in scopes
@@ -1007,7 +1015,10 @@ def _scope_matches_family(granted: str, api_family: ApiFamily, environment_url: 
     if not candidate.startswith("https://"):
         return True
     try:
-        expected_prefix = resource_prefix_for(api_family, environment_url=environment_url)
+        # The consent family's prefix: Fabric permissions are granted under the Power BI
+        # resource URI, so matching Fabric's own prefix would report a working Fabric
+        # connection as unauthorized.
+        expected_prefix = resource_prefix_for(consent_family_for(api_family), environment_url=environment_url)
     except ValueError:
         return False
     return candidate.casefold().startswith(f"{expected_prefix.casefold()}/")

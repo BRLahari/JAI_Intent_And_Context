@@ -56,13 +56,39 @@ def test_no_graph_permission_is_ever_asked_of_power_bi(graph_scope):
     assert all(graph_scope not in scope for scope in qualified)
 
 
-def test_a_fabric_consent_keeps_only_fabric_permissions():
+def test_a_fabric_consent_still_drops_graph_permissions():
+    # Power BI's Dataset.Read.All survives: Fabric and Power BI are one Entra application,
+    # so a consent for either is granted against the same app and may carry both. Only the
+    # Graph scope is foreign.
     qualified = _qualify_scopes(
         ["Mail.Read", "Item.Read.All", "Item.Execute.All", "Dataset.Read.All"],
         ApiFamily.FABRIC_REST,
     )
 
-    assert qualified == [f"{FABRIC_RESOURCE}/Item.Read.All", f"{FABRIC_RESOURCE}/Item.Execute.All"]
+    assert all("Mail.Read" not in scope for scope in qualified)
+    assert any(scope.endswith("/Item.Read.All") for scope in qualified)
+    assert any(scope.endswith("/Item.Execute.All") for scope in qualified)
+
+
+def test_power_bi_and_fabric_are_one_consent():
+    """A slot holding both components must be connectable.
+
+    Grouping by API family refused this, because powerbi_rest and fabric_rest are
+    different families -- but they are the same Entra application, and a Power BI consent
+    demonstrably returns Fabric's Item.* permissions qualified with the Power BI resource
+    URI. Refusing it made such a slot impossible to connect at all, which is exactly what
+    happened on the deployed instance.
+    """
+    assert _consent_api_family(["powerbi", "fabric"]) is ApiFamily.POWERBI_REST
+
+    scopes = _qualify_scopes(
+        ["Workspace.Read.All", "Dataset.Read.All", "Item.Read.All", "Item.Execute.All"],
+        ApiFamily.POWERBI_REST,
+    )
+
+    # All granted under the Power BI resource URI -- the form Entra actually returns.
+    assert all(scope.startswith(f"{POWERBI_RESOURCE}/") for scope in scopes)
+    assert any(scope.endswith("/Item.Execute.All") for scope in scopes)
 
 
 def test_a_graph_consent_is_completely_unchanged():
@@ -140,7 +166,7 @@ def test_no_applications_falls_back_to_graph():
 
 @pytest.mark.parametrize(
     "applications",
-    [["calendar", "powerbi"], ["powerbi", "fabric"], ["teams", "dataverse"], ["fabric", "dynamics"]],
+    [["calendar", "powerbi"], ["teams", "dataverse"], ["fabric", "dynamics"], ["calendar", "fabric"]],
 )
 def test_a_consent_spanning_services_is_refused_with_an_explanation(applications):
     # Entra cannot grant one authorization across resources; it fails at the login page
