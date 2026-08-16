@@ -55,7 +55,7 @@ from langflow.services.database.models.workspace import (
     WorkspaceRunStage,
     WorkspaceToolChoice,
 )
-from langflow.services.deps import get_queue_service, session_scope
+from langflow.services.deps import get_answer_cache_service, get_queue_service, session_scope
 from langflow.services.tracing.formatting import safe_int_tokens
 from langflow.services.workspace.attachments import WorkspaceAttachmentStorageAdapter
 from langflow.services.workspace.schemas import (
@@ -272,6 +272,11 @@ _PUBLIC_EVIDENCE_SOURCE_TYPES = {
     "database",
 }
 _EVIDENCE_REDACTED_NAME = "[REDACTED]"
+# Evidence freshness thresholds, in seconds. A source reads as "fresh" within the hour, "aging"
+# within the day, and "stale" beyond it. "stale" is one of the statuses the inspector's warning
+# dot treats as needing attention (STALE_FRESHNESS_STATUSES in inspectorTabDots.ts).
+_EVIDENCE_FRESHNESS_AGING_AFTER_SECONDS = 60 * 60
+_EVIDENCE_FRESHNESS_STALE_AFTER_SECONDS = 24 * 60 * 60
 _SAFE_EVIDENCE_METADATA_KEYS = {
     "documentid",
     "sourceid",
@@ -302,6 +307,11 @@ _SAFE_EVIDENCE_METADATA_KEYS = {
     "table",
     "queryhash",
     "rowsscanned",
+    # Derived display values for the inspector's freshness bar and stale warning dot. Both are
+    # computed from timestamps, carry no source content, and must survive sanitization when a
+    # component supplies them directly rather than letting the server derive them.
+    "freshnessscore",
+    "freshnessstatus",
 }
 _WORKSPACE_POLICIES_GENERATE_ERROR = (
     "Policies Generate mode is not supported in Agent Workspace runtime. "
@@ -333,6 +343,11 @@ _SAFE_RUNTIME_METADATA_KEYS = _SAFE_EVIDENCE_METADATA_KEYS | {
     "classification",
     "dataclassification",
     "source",
+    # Answer-cache economics. Deliberately not named "*tokens*": the workspace secret
+    # filter treats any key containing "token" as a credential, so a token *count*
+    # gets stripped. Renaming the key is safer than weakening that filter.
+    "generationusage",
+    "usagesaved",
 }
 _SAFE_GUARDRAIL_METADATA_KEYS = {
     "sequence",
@@ -359,6 +374,9 @@ _CANONICAL_RUNTIME_METADATA_KEYS = {
     "workspacesessionid": "workspaceSessionId",
     "sourceflowid": "sourceFlowId",
     "source": "source",
+    # The evidence inspector reads these exact camelCase keys off source metadata.
+    "freshnessscore": "freshnessScore",
+    "freshnessstatus": "freshnessStatus",
 }
 _SENSITIVE_EVIDENCE_SOURCE_NAME_KEYS = {
     "secret",
@@ -3514,7 +3532,9 @@ class WorkspaceRunService:
         if not WorkspaceRunService._can_read_memory_scope(current_user, run, safe_scope):
             raise HTTPException(status_code=403, detail="Memory writes are not permitted for this scope")
 
-        allowed_operations = {"write", "store", "update", "delete", "rollback"}
+        # "reuse" marks a row written because a cached answer was served into this
+        # run, as opposed to a new memory being stored.
+        allowed_operations = {"write", "store", "update", "delete", "rollback", "reuse"}
         operation_aliases = {"create": "write", "created": "write"}
         raw_operation = (operation or "write").strip().lower()
         safe_operation = operation_aliases.get(raw_operation, raw_operation)
@@ -3726,6 +3746,23 @@ class WorkspaceRunService:
     @staticmethod
     def _build_evidence_source_item(current_user: User, source: WorkspaceEvidenceSource) -> WorkspaceEvidenceSourceItem:
         name_is_visible = WorkspaceRunService._can_view_evidence_source_name(current_user, source)
+        metadata = WorkspaceRunService._canonical_runtime_metadata(
+            WorkspaceRunService._safe_evidence_metadata(
+                source.metadata_json,
+                include_source_identifiers=name_is_visible,
+            )
+        )
+        freshness = source.freshness
+        derived = WorkspaceRunService._derive_evidence_freshness_display(source.created_at)
+        if derived is not None:
+            derived_label, derived_score, derived_status = derived
+            # A component-supplied value always wins. Derivation only fills the gap so the
+            # inspector's "Server-provided freshness for each source" panel is never empty, and so
+            # the stale warning dot -- which matches on freshnessStatus -- becomes reachable.
+            if not freshness:
+                freshness = derived_label
+            metadata.setdefault("freshnessScore", derived_score)
+            metadata.setdefault("freshnessStatus", derived_status)
         return WorkspaceEvidenceSourceItem(
             id=source.id,
             run_id=source.run_id,
@@ -3733,13 +3770,8 @@ class WorkspaceRunService:
             name_redacted=not name_is_visible,
             source_type=source.source_type,
             confidence=source.confidence,
-            freshness=source.freshness,
-            metadata=WorkspaceRunService._canonical_runtime_metadata(
-                WorkspaceRunService._safe_evidence_metadata(
-                    source.metadata_json,
-                    include_source_identifiers=name_is_visible,
-                )
-            ),
+            freshness=freshness,
+            metadata=metadata,
             created_at=source.created_at,
         )
 
@@ -3757,11 +3789,62 @@ class WorkspaceRunService:
         )
 
     @staticmethod
+    def _derive_evidence_freshness_display(created_at: datetime | None) -> tuple[str, float, str] | None:
+        """Derive display freshness for one evidence source from when it was recorded.
+
+        An evidence row is written at the moment a component reads its source, so the row's
+        `created_at` is the as-of time of the data behind the answer. Freshness is therefore
+        computed relative to *now* rather than stored at write time: a run reopened a week later
+        correctly reports as stale, and the value never has to be backfilled.
+
+        Returns `(label, score, status)`. `label` reuses the same compact relative format the rest
+        of the workspace shows ("now", "5m", "3h", "2d"); `score` is the 0-100 scale the inspector
+        freshness bar expects; `status` uses the vocabulary the stale warning dot matches.
+        """
+        if created_at is None:
+            return None
+        elapsed = datetime.now(timezone.utc) - WorkspaceRunService._normalize_datetime(created_at)
+        age_seconds = max(0, int(elapsed.total_seconds()))
+        label = WorkspaceRunService._format_time_label(created_at)
+        score = round(max(0.0, 1 - age_seconds / _EVIDENCE_FRESHNESS_STALE_AFTER_SECONDS) * 100, 1)
+        if age_seconds >= _EVIDENCE_FRESHNESS_STALE_AFTER_SECONDS:
+            status = "stale"
+        elif age_seconds >= _EVIDENCE_FRESHNESS_AGING_AFTER_SECONDS:
+            status = "aging"
+        else:
+            status = "fresh"
+        return label, score, status
+
+    @staticmethod
+    def _derive_evidence_freshness_status(sources: list[WorkspaceEvidenceSource]) -> str | None:
+        """Return the worst freshness status across sources; a run is only as fresh as its stalest."""
+        ranked = {"fresh": 0, "aging": 1, "stale": 2}
+        worst: str | None = None
+        for source in sources:
+            derived = WorkspaceRunService._derive_evidence_freshness_display(source.created_at)
+            if derived is None:
+                continue
+            status = derived[2]
+            if worst is None or ranked[status] > ranked[worst]:
+                worst = status
+        return worst
+
+    @staticmethod
     def _derive_evidence_freshness(sources: list[WorkspaceEvidenceSource]) -> str | None:
         for source in sources:
             if source.freshness:
                 return source.freshness
-        return None
+        # No component supplied a freshness value. Summarize with the oldest source so the run is
+        # never reported as fresher than the stalest evidence behind it.
+        oldest = min(
+            (source for source in sources if source.created_at is not None),
+            key=lambda source: WorkspaceRunService._normalize_datetime(source.created_at),
+            default=None,
+        )
+        if oldest is None:
+            return None
+        derived = WorkspaceRunService._derive_evidence_freshness_display(oldest.created_at)
+        return derived[0] if derived is not None else None
 
     @staticmethod
     def _derive_evidence_confidence(sources: list[WorkspaceEvidenceSource]) -> float | None:
@@ -3812,8 +3895,14 @@ class WorkspaceRunService:
         )
         sources.sort(key=WorkspaceRunService._evidence_source_sort_key)
         evidence_sources = [WorkspaceRunService._build_evidence_source_item(current_user, source) for source in sources]
+        summary = WorkspaceRunService._metadata_dict(run.metadata_json, "evidence")
+        # The inspector reads the run-level freshness status off summary.freshnessStatus. Only add
+        # it when sources exist, so an evidence-free run keeps returning an empty summary.
+        summary_freshness_status = WorkspaceRunService._derive_evidence_freshness_status(sources)
+        if summary_freshness_status is not None:
+            summary.setdefault("freshnessStatus", summary_freshness_status)
         return WorkspaceRunEvidenceResponse(
-            summary=WorkspaceRunService._metadata_dict(run.metadata_json, "evidence"),
+            summary=summary,
             evidence_sources=evidence_sources,
             sources=evidence_sources,
             confidence=WorkspaceRunService._derive_evidence_confidence(sources),
@@ -4297,6 +4386,12 @@ class WorkspaceRunService:
         )
         raw_source = safe_metadata.get("source") if isinstance(safe_metadata, dict) else None
         source = _safe_workspace_source_value(raw_source)
+        # A reuse row reports what it avoided; a write reports what it cost. Both are
+        # plain counts, so they survive redaction and are safe to show.
+        raw_tokens = None
+        if isinstance(safe_metadata, dict):
+            raw_tokens = safe_metadata.get("usageSaved") or safe_metadata.get("generationUsage")
+        tokens_saved = raw_tokens if isinstance(raw_tokens, int) and raw_tokens > 0 else None
         return WorkspaceMemoryLedgerEntryRead(
             id=entry.id,
             scope=entry.scope,
@@ -4310,6 +4405,7 @@ class WorkspaceRunService:
             created_at=entry.created_at,
             trace_event_id=entry.trace_event_id,
             source=source,
+            tokens_saved=tokens_saved,
         )
 
     @staticmethod
@@ -6064,6 +6160,121 @@ class WorkspaceRunService:
                         for envelope in initial_envelopes:
                             yield _workspace_sse_payload(envelope)
                         return
+
+                    # Answer reuse. In shadow mode the lookup only records what it
+                    # would have done (is_servable is always False) and the build
+                    # below runs regardless. With shadow mode off, a servable hit --
+                    # sources re-verified unchanged, strong tokens only, verbatim
+                    # answer on record -- is emitted directly and the build is
+                    # skipped, which is the entire saving.
+                    cache_decision = await get_answer_cache_service().lookup(
+                        session,
+                        current_user,
+                        run_id=run.id,
+                        flow_id=run.flow_id,
+                        question=payload.text,
+                    )
+                    if cache_decision.is_servable and cache_decision.answer_text:
+                        assistant_message = await WorkspaceRunService.upsert_workspace_assistant_message_for_turn(
+                            session,
+                            current_user,
+                            run,
+                            message,
+                            text=cache_decision.answer_text,
+                            source="answer_cache",
+                            complete=True,
+                        )
+                        emitted_message_ids.add(assistant_message.id)
+                        serve_event = WorkspaceRunEvent(
+                            run_id=run.id,
+                            sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+                            event_type="answer.served_from_cache",
+                            actor="system",
+                            summary="Answer served from cache; every source re-verified unchanged",
+                            payload_json=redact_workspace_event_payload(
+                                {
+                                    "cache_entry_id": str(cache_decision.entry_id),
+                                    "similarity": cache_decision.similarity,
+                                    "lookup_ms": cache_decision.lookup_ms,
+                                }
+                            ),
+                        )
+                        session.add(serve_event)
+                        await session.commit()
+                        await session.refresh(serve_event)
+                        await get_answer_cache_service().mark_served(session, entry_id=cache_decision.entry_id)
+                        # The serving run gets its own ledger row: without it the run
+                        # that benefited from memory shows an empty Memory tab, which
+                        # reads as "memory did nothing" on exactly the run where it
+                        # did everything. Failure here must not lose the served answer.
+                        memory_event = None
+                        try:
+                            await WorkspaceRunService.record_memory_entry(
+                                session,
+                                current_user,
+                                run.id,
+                                key=payload.text.strip()[:512],
+                                value=cache_decision.answer_preview or "",
+                                scope="user",
+                                operation="reuse",
+                                source="answer_cache",
+                                reason="Answer reused from cache; every source re-verified unchanged",
+                                # The receipt inherits the cached answer's lifetime so
+                                # the row states when the reused answer stops being
+                                # valid, rather than reading as "No expiry".
+                                expires_at=cache_decision.expires_at,
+                                rollback_allowed=False,
+                                metadata={
+                                    "cacheEntryId": str(cache_decision.entry_id),
+                                    "similarity": cache_decision.similarity,
+                                    # What this reuse avoided. Recorded per event so
+                                    # the saving is metered rather than estimated.
+                                    "usageSaved": cache_decision.generation_tokens,
+                                },
+                            )
+                            memory_event = (
+                                await session.exec(
+                                    select(WorkspaceRunEvent)
+                                    .where(WorkspaceRunEvent.run_id == run.id)
+                                    .where(WorkspaceRunEvent.event_type == "memory.entry.created")
+                                    .order_by(col(WorkspaceRunEvent.sequence).desc())
+                                    .limit(1)
+                                )
+                            ).first()
+                        except Exception as reuse_exc:  # noqa: BLE001
+                            await logger.awarning(f"Answer cache could not ledger the served answer: {reuse_exc!s}")
+                        completion_event = await WorkspaceRunService._mark_run_completed(session, run)
+                        for envelope in [
+                            *initial_envelopes,
+                            WorkspaceRunService._build_message_stream_envelope(
+                                "message.created", run, assistant_message
+                            ),
+                            WorkspaceRunService._build_message_stream_envelope(
+                                "message.completed", run, assistant_message
+                            ),
+                            WorkspaceRunService._build_run_event_stream_envelope(serve_event),
+                            *(
+                                [WorkspaceRunService._build_run_event_stream_envelope(memory_event)]
+                                if memory_event is not None
+                                else []
+                            ),
+                            WorkspaceRunService._build_run_event_stream_envelope(completion_event),
+                        ]:
+                            yield _workspace_sse_payload(envelope)
+                        # Returning here skips the whole build path, including the
+                        # record() call at the tail -- which must not run, or it would
+                        # overwrite the entry's stored answer with this run's empty
+                        # stream. Session titling still gets its chance first.
+                        if not title_event_emitted and title_event_task is not None:
+                            title_event = await WorkspaceRunService._await_session_title_generation_event(
+                                title_event_task
+                            )
+                            if title_event is not None:
+                                yield _workspace_sse_payload(
+                                    WorkspaceRunService._build_session_renamed_stream_envelope(run, title_event)
+                                )
+                        return
+
                     try:
                         job_id = await _start_workspace_flow_build(
                             flow_id=persistence_flow_id,
@@ -6282,6 +6493,43 @@ class WorkspaceRunService:
                         since_message_id_or_timestamp=message,
                     ):
                         yield _workspace_sse_payload(envelope)
+
+        # Every completion path converges here, so recording happens once rather than
+        # being duplicated across each _mark_run_completed call site. Only successful
+        # runs are recorded: a failed run's output is not an answer worth reusing.
+        # record() never raises, so it cannot turn a finished run into a failed stream.
+        # Compare by value, not identity: run.status may come back from SQLAlchemy as
+        # the raw string rather than the enum member, and `is` silently fails then.
+        run_status_value = getattr(run.status, "value", run.status)
+        if run_status_value == WorkspaceRunStatus.COMPLETED.value:
+            recorded_entry = await get_answer_cache_service().record(
+                session,
+                current_user,
+                run=run,
+                question=payload.text,
+                answer_text=build_stream_state.accumulated_message_delta_text or None,
+                message_id=message.id,
+                # A run spans many messages; scope evidence to this exchange so the
+                # cached answer only claims sources this question actually read.
+                since=WorkspaceRunService._normalize_datetime(message.timestamp),
+            )
+            # Recording happens after the build has finished streaming, so its
+            # memory.entry.created event has no natural point in the stream. Emitting
+            # it here is what lets an open Memory tab refresh itself: without it the
+            # row lands in the database but the client is never told, and the tab
+            # only catches up when something else forces a refetch (switching tabs).
+            if recorded_entry is not None:
+                memory_event = (
+                    await session.exec(
+                        select(WorkspaceRunEvent)
+                        .where(WorkspaceRunEvent.run_id == run.id)
+                        .where(WorkspaceRunEvent.event_type == "memory.entry.created")
+                        .order_by(col(WorkspaceRunEvent.sequence).desc())
+                        .limit(1)
+                    )
+                ).first()
+                if memory_event is not None:
+                    yield _workspace_sse_payload(WorkspaceRunService._build_run_event_stream_envelope(memory_event))
 
     @staticmethod
     async def _workspace_job_failure_reason(
@@ -6737,10 +6985,10 @@ class WorkspaceRunService:
                     elif terminal_reason == "event_task_done" and state.assistant_message_completed_count > 0:
                         async for envelope in complete_or_fail_after_completed_assistant():
                             yield envelope
-                    elif terminal_reason == "event_task_cancelled" or (
-                        terminal_reason == "event_task_done" and state.assistant_message_completed_count <= 0
-                    ) or (
-                        isinstance(terminal_reason, str) and terminal_reason.lower().endswith("_failed")
+                    elif (
+                        terminal_reason == "event_task_cancelled"
+                        or (terminal_reason == "event_task_done" and state.assistant_message_completed_count <= 0)
+                        or (isinstance(terminal_reason, str) and terminal_reason.lower().endswith("_failed"))
                     ):
                         async for envelope in fail_for_build_task_state(
                             terminal_reason or "build_terminal_without_completed_message",
@@ -6957,7 +7205,21 @@ class WorkspaceRunService:
                     ):
                         yield envelope
                     break
-                elif event_type in {"end", "build_end"}:
+                # Only the graph-level "end" event terminates the workspace stream.
+                #
+                # "build_end" is NOT graph-scoped: it is emitted exclusively by the
+                # component-as-tool wrapper (lfx/base/tools/component_tool.py) in a `finally:`
+                # block after each tool invocation, carrying {"id": <component id>}. Treating it
+                # as terminal ended the stream the instant an agent called its first tool, which
+                # broke this branch out of the loop and finalized the run while the graph was
+                # still running -- the agent's tokens, its non-empty add_message, and the
+                # remaining end_vertex events all arrived after nobody was listening. The run was
+                # then marked FAILED with "no_visible_assistant_response" even though the build
+                # went on to complete successfully and persist the full assistant answer.
+                #
+                # This affected every tool-calling agent flow; tool-free flows never emit
+                # "build_end" and so never hit it.
+                elif event_type == "end":
                     state.build_end_seen = True
                     if state.visible_assistant_output_seen:
                         token_envelopes = await WorkspaceRunService._persist_token_stream_assistant_output_if_needed(
@@ -7130,7 +7392,10 @@ class WorkspaceRunService:
                 state.hidden_add_message_count += 1
         elif event == "workspace.error":
             state.error_seen = True
-        elif event in {"end", "build_end"}:
+        # Graph-level "end" only. See the note on the build-event dispatch in
+        # _workspace_envelopes_from_build_queue: "build_end" is emitted per component-as-tool
+        # invocation, not once per graph build, so it must never mark the graph build as ended.
+        elif event == "end":
             state.build_end_seen = True
 
     @staticmethod

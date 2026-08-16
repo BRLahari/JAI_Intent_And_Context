@@ -13,10 +13,7 @@ import {
 } from "../utils/workspaceSessionMappers";
 
 export type WorkspaceSelectedSessionKind =
-  | "none"
-  | "default-session"
-  | "local-shell"
-  | "persisted-run";
+  "none" | "default-session" | "local-shell" | "persisted-run";
 
 export type UseWorkspaceRunSelectionParams = {
   selectedSession?: WorkspaceSidebarSessionItem | null;
@@ -51,15 +48,15 @@ export const useWorkspaceRunSelection = ({
 
   const runDetailQuery = useGetWorkspaceRunDetail(
     { runId: selectedRunScopedQueryId },
-    { enabled: isPersistedRunSelected, retry: false },
+    { enabled: isPersistedRunSelected },
   );
   const runTopBarQuery = useGetWorkspaceRunTopBar(
     { runId: selectedRunScopedQueryId },
-    { enabled: isPersistedRunSelected, retry: false },
+    { enabled: isPersistedRunSelected },
   );
   const runMessagesQuery = useGetWorkspaceRunMessages(
     { runId: selectedRunScopedQueryId, limit: 50, order_by: "timestamp" },
-    { enabled: isPersistedRunSelected, retry: false },
+    { enabled: isPersistedRunSelected },
   );
   const selectedRun = selectedRunId
     ? workspaceRunsById[selectedRunId]

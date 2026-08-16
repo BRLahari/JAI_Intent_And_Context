@@ -137,23 +137,19 @@ describe("EvidenceSection", () => {
     );
 
     const section = screen.getByTestId("evidence-section");
-    expect(within(section).getByText("Provenance summary")).toBeInTheDocument();
+    expect(within(section).getByText("Where this answer came from")).toBeInTheDocument();
     expect(within(section).getByText("Sources")).toBeInTheDocument();
-    expect(within(section).getByText("1")).toBeInTheDocument();
     expect(within(section).getAllByText("Confidence")).toHaveLength(1);
     expect(within(section).getAllByText("92%")).toHaveLength(1);
     expect(within(section).getAllByText("Freshness").length).toBeGreaterThan(0);
     expect(within(section).getAllByText("3m")).toHaveLength(2);
-    expect(within(section).getByText("Metadata")).toBeInTheDocument();
-    expect(
-      within(section).getByText(
-        "freshnessScore: 1 · queryHash: 1 · warehouse: 1",
-      ),
-    ).toBeInTheDocument();
+    expect(within(section).getByText("Details")).toBeInTheDocument();
+    // Sources and Details both read "1" here: one source, and it carries supporting detail.
+    expect(within(section).getAllByText("1")).toHaveLength(2);
     expect(within(section).getAllByText("Revenue warehouse")).toHaveLength(2);
     expect(
       within(section).getByText(
-        "table · fresh 3m · conf 92% · queryHash hash-123",
+        "table · fresh 3m · conf 92% · ref hash-123",
       ),
     ).toBeInTheDocument();
 
@@ -207,7 +203,7 @@ describe("EvidenceSection", () => {
     expect(
       screen.queryByText("Legacy source should not render"),
     ).not.toBeInTheDocument();
-    expect(screen.getByText("query · fresh — · conf —")).toBeInTheDocument();
+    expect(screen.getByText("query")).toBeInTheDocument();
     expect(screen.getByText("Confidence —")).toBeInTheDocument();
     expect(screen.getByText("Freshness —")).toBeInTheDocument();
   });
@@ -299,7 +295,9 @@ describe("EvidenceSection", () => {
     expect(
       screen.getByText("No company data was referenced for this answer."),
     ).toBeInTheDocument();
-    expect(screen.queryByText("Sources used")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Sources used for this answer"),
+    ).not.toBeInTheDocument();
   });
 
   it("renders failed no-answer empty state instead of no company data copy", () => {
@@ -316,7 +314,7 @@ describe("EvidenceSection", () => {
           },
         }}
         theme={workspaceDarkTheme}
-        fallbackRun={{ ...TEST_AGENT_WORKSPACE_RUN, status: "failed" }}
+        fallbackRun={{ ...TEST_AGENT_WORKSPACE_RUN, status: "FAILED" }}
       />,
     );
 
@@ -347,7 +345,7 @@ describe("EvidenceSection", () => {
     );
 
     expect(screen.getByTestId("evidence-section")).toBeInTheDocument();
-    expect(screen.getByText("Sources used")).toBeInTheDocument();
+    expect(screen.getByText("Sources used for this answer")).toBeInTheDocument();
     expect(screen.getAllByText("Revenue warehouse").length).toBeGreaterThan(0);
   });
 
@@ -394,6 +392,56 @@ describe("EvidenceSection", () => {
     expect(screen.queryByTestId("evidence-section")).not.toBeInTheDocument();
     expect(
       screen.queryByText("Local shell source should stay hidden"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps both lists short enough to sit on screen together", () => {
+    const evidenceSources = Array.from({ length: 15 }, (_unused, index) => ({
+      id: `source-${index}`,
+      runId: "run-1",
+      name: `amazon_inventory_planning_analytics.load_amazon_vat_transactions_m${index}_2025`,
+      nameRedacted: false,
+      sourceType: "table",
+      confidence: null,
+      freshness: "1m",
+      metadata: {},
+      createdAt: "2026-08-05T07:00:00Z",
+    }));
+
+    renderEvidenceResponse(buildEvidenceResponse({ evidenceSources } as never));
+
+    // Above five rows both cards become bounded scroll areas, so neither pushes the other off the
+    // panel. Every row still renders -- nothing is hidden from the DOM or from assistive tech.
+    expect(screen.getByTestId("evidence-sources-scroll")).toBeInTheDocument();
+    expect(screen.getByTestId("evidence-freshness-scroll")).toBeInTheDocument();
+    expect(screen.getAllByText("Amazon vat transactions m0 2025")).toHaveLength(2);
+    expect(screen.getAllByText("Amazon vat transactions m14 2025")).toHaveLength(2);
+  });
+
+  it("leaves short lists unbounded so a single source needs no scrolling", () => {
+    renderEvidenceResponse(
+      buildEvidenceResponse({
+        evidenceSources: [
+          {
+            id: "only-source",
+            runId: "run-1",
+            name: "amazon_inventory_planning_analytics.vw_reorder_candidates",
+            nameRedacted: false,
+            sourceType: "table",
+            confidence: null,
+            freshness: "1m",
+            metadata: {},
+            createdAt: "2026-08-05T07:00:00Z",
+          },
+        ],
+      } as never),
+    );
+
+    expect(
+      screen.queryByTestId("evidence-sources-scroll"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("evidence-freshness-scroll"),
     ).not.toBeInTheDocument();
   });
 });

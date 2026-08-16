@@ -1,7 +1,6 @@
 import ast
 from pathlib import Path
 
-
 REPO_ROOT = Path(__file__).parents[5]
 MICROSOFT_COMPONENTS_DIR = REPO_ROOT / "src" / "lfx" / "src" / "lfx" / "components" / "microsoft"
 EXPECTED_JSON_OUTPUT_FILES = {

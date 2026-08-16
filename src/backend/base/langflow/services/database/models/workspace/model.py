@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, DateTime, Index, String
+from sqlalchemy import Boolean, DateTime, Index, Integer, String, UniqueConstraint
 from sqlalchemy import Enum as SQLEnum
 from sqlmodel import JSON, Column, Field, SQLModel, Text
 
@@ -228,3 +228,93 @@ class WorkspaceOpsMetric(SQLModel, table=True):  # type: ignore[call-arg]
     status: str | None = Field(default=None, nullable=True, index=True)
     recorded_at: datetime = Field(default_factory=_utc_now, sa_column=Column(DateTime(timezone=True), nullable=False))
     metadata_json: dict[str, Any] | None = Field(default=None, sa_column=Column(JSON, nullable=True))
+
+
+class WorkspaceAnswerCacheEntry(SQLModel, table=True):  # type: ignore[call-arg]
+    """A prior answer that may be reusable for a semantically equivalent question.
+
+    ``scope_key`` is the reuse isolation boundary and participates in the unique
+    constraint, so an entry can only ever be matched within the scope that produced
+    it. In v1 it is always ``user:{user_id}``, which makes a cross-user hit
+    unrepresentable rather than merely unlikely; the column exists so group- or
+    tenant-wide reuse can widen the boundary later without a schema change.
+
+    ``source_manifest_json`` records what the originating run actually read, as
+    ``[{"source_type": ..., "resource_id": ..., "version_token": ...}]``. Answer
+    validity is re-derived by asking each source whether its version token still
+    matches, which is what keeps this generic across SQL, SharePoint, knowledge
+    bases and anything registered later.
+    """
+
+    __tablename__ = "workspace_answer_cache_entry"
+    __table_args__ = (
+        UniqueConstraint(
+            "scope_key",
+            "question_hash",
+            name="uq_workspace_answer_cache_entry_scope_question",
+        ),
+        Index("ix_workspace_answer_cache_entry_scope_expires_at", "scope_key", "expires_at"),
+        Index("ix_workspace_answer_cache_entry_flow_id_created_at", "flow_id", "created_at"),
+    )
+
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    scope_key: str = Field(nullable=False, index=True)
+    question_hash: str = Field(nullable=False, index=True)
+    question_text: str = Field(sa_column=Column(Text, nullable=False))
+    normalized_question: str = Field(sa_column=Column(Text, nullable=False))
+    user_id: UUID = Field(index=True, nullable=False)
+    flow_id: UUID = Field(index=True, nullable=False)
+    source_run_id: UUID = Field(index=True, nullable=False)
+    source_message_id: UUID | None = Field(default=None, nullable=True)
+    answer_preview: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
+    plan_json: dict[str, Any] | None = Field(default=None, sa_column=Column(JSON, nullable=True))
+    source_manifest_json: list[dict[str, Any]] | None = Field(default=None, sa_column=Column(JSON, nullable=True))
+    question_class: str = Field(
+        default="operational", sa_column=Column(String, nullable=False, server_default="operational")
+    )
+    # False when any recorded source has no registered freshness probe, so validity
+    # cannot be proven. Such entries may still supply a plan but never an answer.
+    answer_eligible: bool = Field(
+        default=False,
+        sa_column=Column(Boolean, nullable=False, server_default="false"),
+    )
+    embedding_model: str | None = Field(default=None, nullable=True)
+    hit_count: int = Field(default=0, sa_column=Column(Integer, nullable=False, server_default="0"))
+    expires_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
+    last_validated_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
+    created_at: datetime = Field(default_factory=_utc_now, sa_column=Column(DateTime(timezone=True), nullable=False))
+    updated_at: datetime = Field(default_factory=_utc_now, sa_column=Column(DateTime(timezone=True), nullable=False))
+    metadata_json: dict[str, Any] | None = Field(default=None, sa_column=Column(JSON, nullable=True))
+
+
+class WorkspaceAnswerCacheProbe(SQLModel, table=True):  # type: ignore[call-arg]
+    """Shadow-mode decision log: what the cache would have done, without doing it.
+
+    One row per lookup. ``verdict`` is one of ``hit_fresh``, ``hit_stale``,
+    ``miss_no_candidate``, ``miss_below_threshold``, ``rejected_guard``,
+    ``rejected_scope`` or ``ineligible``. ``served`` stays ``False`` for the whole
+    of Phase 1 and is what proves shadow mode actually held once serving is enabled.
+    """
+
+    __tablename__ = "workspace_answer_cache_probe"
+    __table_args__ = (
+        Index("ix_workspace_answer_cache_probe_verdict_created_at", "verdict", "created_at"),
+        Index("ix_workspace_answer_cache_probe_scope_key_created_at", "scope_key", "created_at"),
+    )
+
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    run_id: UUID = Field(index=True, nullable=False)
+    scope_key: str = Field(nullable=False, index=True)
+    question_hash: str = Field(nullable=False, index=True)
+    verdict: str = Field(nullable=False)
+    matched_entry_id: UUID | None = Field(default=None, index=True, nullable=True)
+    similarity: float | None = Field(default=None, nullable=True)
+    reject_reason: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
+    freshness_json: list[dict[str, Any]] | None = Field(default=None, sa_column=Column(JSON, nullable=True))
+    estimated_tokens_saved: int | None = Field(default=None, nullable=True)
+    lookup_ms: float | None = Field(default=None, nullable=True)
+    served: bool = Field(
+        default=False,
+        sa_column=Column(Boolean, nullable=False, server_default="false"),
+    )
+    created_at: datetime = Field(default_factory=_utc_now, sa_column=Column(DateTime(timezone=True), nullable=False))

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from lfx.components.microsoft._shared.confirmation import ConfirmationStatus
 from lfx.components.microsoft._shared.errors import MicrosoftConnectorError, MicrosoftErrorCode
+from lfx.components.microsoft._shared.resources import resource_scope_for
 from lfx.components.microsoft._shared.risk import RiskLevel
 from lfx.components.microsoft._shared.schemas import (
     ConnectionStatus,
@@ -116,13 +117,22 @@ async def invoke_microsoft_operation(request: MicrosoftInvokeRequest) -> Microso
             if registry.is_registered(spec.operation):
                 result = await registry.execute(operation=spec, request=request, connection=connection)
             else:
+                # One resolved metadata mapping feeds both the adapter's base URL and the
+                # token audience. Resolving them separately is how a Dataverse call ends up
+                # holding a token minted for a different environment than it is calling.
+                metadata = _resolved_connection_metadata(connection, settings)
                 adapter = get_adapter(
                     spec.service,
                     settings.connector_mode,
-                    connection_metadata=_connection_metadata(connection),
+                    connection_metadata=metadata,
                 )
                 access_token = (
-                    "" if settings.connector_mode == "mock" else await refresh_access_token(request.connection_id)
+                    ""
+                    if settings.connector_mode == "mock"
+                    else await refresh_access_token(
+                        request.connection_id,
+                        resource_scope=_resource_scope(spec, metadata),
+                    )
                 )
                 result = await adapter.execute(spec, request, access_token)
             normalized_result = _normalize_result(result)
@@ -400,6 +410,36 @@ def _connection_metadata(connection: Any) -> Mapping[str, Any]:
     if not isinstance(metadata, Mapping):
         metadata = _get_attr(connection, "metadata", {})
     return metadata if isinstance(metadata, Mapping) else {}
+
+
+def _resolved_connection_metadata(connection: Any, settings: MicrosoftConnectorSettings) -> Mapping[str, Any]:
+    """Connection metadata with the deployment's Dataverse environment filled in.
+
+    Connection metadata wins so a tenant with several Dataverse environments can pin one
+    per connection; the setting is the fallback for the ordinary single-environment case,
+    which otherwise has nowhere to record the origin at all.
+    """
+    metadata = dict(_connection_metadata(connection))
+    if not metadata.get("environment_url") and settings.dataverse_environment_url:
+        metadata["environment_url"] = settings.dataverse_environment_url
+    return metadata
+
+
+def _resource_scope(spec: OperationSpec, metadata: Mapping[str, Any]) -> str | None:
+    """Resolve the token audience for this operation's API family.
+
+    A missing Dataverse environment surfaces here as INVALID_INPUT naming the setting,
+    rather than as the 401 the caller would otherwise get from a Graph-audience token
+    hitting a Dataverse host.
+    """
+    try:
+        return resource_scope_for(spec.api_family, environment_url=metadata.get("environment_url"))
+    except ValueError as exc:
+        raise MicrosoftConnectorError(
+            code=MicrosoftErrorCode.INVALID_INPUT,
+            message=str(exc),
+            details={"operation": spec.operation, "api_family": _enum_value(spec.api_family)},
+        ) from exc
 
 
 def _enum_value(value: Any) -> Any:

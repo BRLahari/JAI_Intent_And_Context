@@ -133,6 +133,31 @@ async def load_bundles_with_error_handling():
         return [], []
 
 
+async def reclaim_interrupted_workspace_runs() -> None:
+    """Move Agent Workspace runs stranded by a killed process to a terminal status.
+
+    A run that is killed rather than stopped never reaches a terminal status: SIGKILL, an
+    OOM, or a container replacement bypass every ``finally``, so nothing in the process
+    gets to write COMPLETED or FAILED. The row stays RUNNING, the workspace page shows a
+    run that never finishes, and further messages to that session are refused with
+    ``workspace_run_active`` -- stranding the session with no way back short of editing
+    the database.
+
+    ``reconcile_stale_workspace_runs`` already implements the recovery, including deciding
+    staleness from recorded run *events* rather than from ``updated_at`` (which does not
+    advance mid-run) and writing a trace event that explains the transition. It simply had
+    no production caller; this is that caller.
+
+    Imported inside the function so startup does not pay for the workspace service.
+    """
+    from langflow.services.workspace.service import WorkspaceRunService
+
+    async with session_scope() as session:
+        reconciled = await WorkspaceRunService.reconcile_stale_workspace_runs(session)
+    if reconciled:
+        await logger.ainfo(f"Reconciled {reconciled} interrupted Agent Workspace run(s) left RUNNING.")
+
+
 def cors_origins_contain_wildcard(origins) -> bool:
     """Return True if the configured CORS origins include a wildcard (`*`).
 
@@ -240,6 +265,14 @@ def get_lifespan(*, fix_migration=False, version=None):
             await logger.adebug("Setting up LLM caching")
             setup_llm_caching()
             await logger.adebug(f"LLM caching setup in {asyncio.get_event_loop().time() - current_time:.2f}s")
+
+            # A run killed mid-flight cannot mark itself failed, so the row stays RUNNING and
+            # the workspace page polls it for ever. Recover here rather than leaving the user
+            # to edit the database. Failure to reclaim must never prevent the server starting.
+            try:
+                await reclaim_interrupted_workspace_runs()
+            except Exception as exc:  # noqa: BLE001
+                await logger.awarning(f"Could not reclaim interrupted workspace runs: {exc}")
 
             # Gate: Copy profile pictures
             if is_step_complete(PreloadStep.PROFILE_PICTURES):

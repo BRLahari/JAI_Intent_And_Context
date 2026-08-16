@@ -191,4 +191,56 @@ describe("normalizeInspectorConversation", () => {
       "not-a-real-backend-date",
     );
   });
+
+  it("keeps messages stamped with the per-user virtual flow id", () => {
+    // Persisted messages come back from /monitor/messages/shared under a virtual
+    // flow id derived from (user, source flow), never the source flow id in the URL.
+    // Accepting only the source id silently discarded the entire transcript, which
+    // earlier fixtures hid by setting flowId equal to activeSourceFlowId.
+    const conversation = normalizeInspectorConversation({
+      activeSourceFlowId: "flow-1",
+      activeSessionId: "session-a",
+      resolvedSourceFlowId: "flow-1",
+      resolvedSessionId: "session-a",
+      virtualFlowId: "virtual-flow-9",
+      messages: [
+        buildMessage({
+          id: "persisted",
+          flowId: "virtual-flow-9",
+          role: "user",
+          text: "Persisted under the virtual flow id",
+        }),
+        buildMessage({
+          id: "streamed",
+          flowId: "flow-1",
+          role: "assistant",
+          text: "Streamed under the source flow id",
+        }),
+      ],
+    });
+
+    expect(conversation?.messages.map((message) => message.body[0])).toEqual([
+      "Persisted under the virtual flow id",
+      "Streamed under the source flow id",
+    ]);
+  });
+
+  it("still rejects messages from an unrelated flow", () => {
+    const conversation = normalizeInspectorConversation({
+      activeSourceFlowId: "flow-1",
+      activeSessionId: "session-a",
+      resolvedSourceFlowId: "flow-1",
+      resolvedSessionId: "session-a",
+      virtualFlowId: "virtual-flow-9",
+      messages: [
+        buildMessage({
+          flowId: "someone-elses-flow",
+          role: "user",
+          text: "SHOULD_NOT_RENDER",
+        }),
+      ],
+    });
+
+    expect(conversation?.messages).toEqual([]);
+  });
 });

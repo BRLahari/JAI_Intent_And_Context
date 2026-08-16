@@ -249,9 +249,9 @@ class WorkspaceMemoryLedgerEntryRead(WorkspaceReadSchema):
     rollback_allowed: bool = False
     created_at: datetime.datetime
     trace_event_id: uuid.UUID | None = None
-    source: str | None = PydanticField(
-        default=None, exclude_if=lambda value: value is None
-    )
+    source: str | None = PydanticField(default=None, exclude_if=lambda value: value is None)
+    tokens_saved: int | None = PydanticField(default=None, exclude_if=lambda value: value is None)
+    """Tokens this row avoided or, on a write, cost to produce. Counts only, never content."""
 
 
 class WorkspaceMemoryLedgerResponse(WorkspaceReadSchema):

@@ -686,10 +686,13 @@ describe("trace views", () => {
 });
 
 describe("TraceSummarySection", () => {
+  // These cases assert the raw technical surface, which now sits behind the
+  // Technical toggle; the default view is the plain-language summary.
   const renderTraceSummarySection = (
     overrides: {
       summary?: Parameters<typeof TraceSummarySection>[0]["summarySection"];
       detail?: Parameters<typeof TraceSummarySection>[0]["detailSection"];
+      defaultView?: Parameters<typeof TraceSummarySection>[0]["defaultView"];
     } = {},
   ) =>
     render(
@@ -707,8 +710,131 @@ describe("TraceSummarySection", () => {
           }
         }
         theme={workspaceDarkTheme}
+        defaultView={overrides.defaultView ?? "technical"}
       />,
     );
+
+  describe("plain-language summary view", () => {
+    const RUN_TIMELINE = [
+      {
+        id: "e1",
+        tone: "blue" as const,
+        time: "2026-08-05T14:46:06.314032+00:00",
+        title: "session.promoted",
+        detail: "Workspace session promoted to a run",
+        eventType: "session.promoted",
+      },
+      {
+        id: "e2",
+        tone: "blue" as const,
+        time: "2026-08-05T14:46:07.259422+00:00",
+        title: "workspace.build.started",
+        detail: "Workspace build job started",
+        eventType: "workspace.build.started",
+      },
+      {
+        id: "e3",
+        tone: "blue" as const,
+        time: "2026-08-05T14:46:08.809097+00:00",
+        title: "trace.event.created",
+        detail: "vertex_output_not_chat_visible",
+        eventType: "trace.event.created",
+      },
+      {
+        id: "e4",
+        tone: "blue" as const,
+        time: "2026-08-05T14:46:22.963903+00:00",
+        title: "trace.event.created",
+        detail: "Build add_message partial agent step captured as trace",
+        eventType: "trace.event.created",
+      },
+    ];
+
+    const renderSummaryView = () =>
+      render(
+        <TraceSummarySection
+          summarySection={{
+            data: { timeline: RUN_TIMELINE, handoffRows: [] },
+            isLoading: false,
+          }}
+          detailSection={{
+            data: { rawEvents: [], retryGroups: [] },
+            isLoading: false,
+          }}
+          theme={workspaceDarkTheme}
+        />,
+      );
+
+    it("opens on the plain-language view and hides raw event names", () => {
+      renderSummaryView();
+
+      expect(screen.getByTestId("trace-activity")).toBeInTheDocument();
+      expect(screen.getByText("Request received")).toBeInTheDocument();
+      expect(screen.getByText("Started working")).toBeInTheDocument();
+      expect(
+        screen.getByText("Working through the request"),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("trace.event.created")).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("vertex_output_not_chat_visible"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("collapses repeated internal events into one counted step", () => {
+      renderSummaryView();
+
+      expect(screen.getAllByTestId("trace-activity-step")).toHaveLength(3);
+      expect(screen.getByText(/2 steps/)).toBeInTheDocument();
+    });
+
+    it("reveals the underlying raw events when a step is expanded", async () => {
+      const user = userEvent.setup();
+      renderSummaryView();
+
+      expect(
+        screen.queryByText(/vertex_output_not_chat_visible/),
+      ).not.toBeInTheDocument();
+
+      await user.click(
+        screen.getAllByTestId("trace-activity-step-toggle").at(-1)!,
+      );
+
+      expect(
+        screen.getByText(/vertex_output_not_chat_visible/),
+      ).toBeInTheDocument();
+    });
+
+    it("switches to the raw technical view on demand", async () => {
+      const user = userEvent.setup();
+      renderSummaryView();
+
+      await user.click(screen.getByRole("button", { name: "Technical" }));
+
+      expect(screen.queryByTestId("trace-activity")).not.toBeInTheDocument();
+      expect(screen.getByText("Trace · stage timeline")).toBeInTheDocument();
+      expect(screen.getAllByText("trace.event.created").length).toBeGreaterThan(
+        0,
+      );
+    });
+
+    it("renders an explicit empty state when the run has no events", () => {
+      render(
+        <TraceSummarySection
+          summarySection={{
+            data: { timeline: [], handoffRows: [] },
+            isLoading: false,
+          }}
+          detailSection={{
+            data: { rawEvents: [], retryGroups: [] },
+            isLoading: false,
+          }}
+          theme={workspaceDarkTheme}
+        />,
+      );
+
+      expect(screen.getByTestId("trace-activity-empty")).toBeInTheDocument();
+    });
+  });
 
   it("renders exactly the summary API timeline rows instead of fallback detail raw events", () => {
     renderTraceSummarySection({
@@ -1279,8 +1405,12 @@ describe("RunInspectorPanel states", () => {
       />,
     );
 
+    // Endpoint errors surface in both views; the raw cards are Technical-only.
     expect(screen.getByText("Summary query failed")).toBeInTheDocument();
     expect(screen.getByText("Detail query failed")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Technical" }));
+
     expect(screen.getByText("Detail retry group")).toBeInTheDocument();
     expect(
       screen.getAllByTestId("trace-summary-loading").length,
@@ -1301,7 +1431,9 @@ describe("RunInspectorPanel states", () => {
     expect(retryDetail).toHaveBeenCalledTimes(1);
   });
 
-  it("renders trace detail loading while summary data remains visible", () => {
+  it("renders trace detail loading while summary data remains visible", async () => {
+    const user = userEvent.setup();
+
     render(
       <RunInspectorPanel
         run={TEST_AGENT_WORKSPACE_RUN}
@@ -1340,6 +1472,8 @@ describe("RunInspectorPanel states", () => {
         onTabChange={jest.fn()}
       />,
     );
+
+    await user.click(screen.getByRole("button", { name: "Technical" }));
 
     expect(screen.getByText("Summary timeline item")).toBeInTheDocument();
     expect(screen.getByText("Summary handoff")).toBeInTheDocument();
@@ -1565,7 +1699,7 @@ describe("Inspector accessibility", () => {
     expect(retryButtons[1]).toBeEnabled();
   });
 
-  it("keeps Memory rollback and export actions reachable by accessible name while disabling in-flight actions", () => {
+  it("keeps the Memory rollback action reachable by accessible name while disabling in-flight actions", () => {
     const sections = buildInspectorSections();
     // Keep the fixture contract explicit so this accessibility test fails clearly
     // if the normalized Memory section stops providing rollback rows.
@@ -1608,9 +1742,8 @@ describe("Inspector accessibility", () => {
     expect(
       screen.getByRole("button", { name: /rollback memory row/i }),
     ).toBeDisabled();
-    expect(
-      screen.getByRole("button", { name: /export memory ledger/i }),
-    ).toBeDisabled();
+    // The export button is commented out in MemorySection for now; restore this
+    // assertion alongside it.
   });
 
   it("keeps Trace Replay disabled with aria-disabled and prevents click handlers", async () => {
@@ -1628,6 +1761,8 @@ describe("Inspector accessibility", () => {
         onTabChange={jest.fn()}
       />,
     );
+
+    await user.click(screen.getByRole("button", { name: "Technical" }));
 
     const replayButton = screen.getByRole("button", { name: /replay/i });
     replayButton.addEventListener("click", onReplayButtonClick);

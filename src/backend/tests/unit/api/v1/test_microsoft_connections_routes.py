@@ -87,7 +87,11 @@ async def test_authorized_applications_honor_implied_microsoft_scopes() -> None:
     assert "onedrive" in files_read_all_applications
 
     assert "powerbi" in _authorized_applications(["Dataset.ReadWrite.All"])
-    assert "fabric" in _authorized_applications(["Fabric.ReadWrite.All"])
+    # Fabric's permissions are item-shaped. This previously asserted "Fabric.ReadWrite.All",
+    # a scope Entra does not publish, so it pinned a consent request that could never be
+    # granted -- and Item.ReadWrite.All must imply Item.Execute.All for run_pipeline.
+    assert "fabric" in _authorized_applications(["Item.ReadWrite.All"])
+    assert "fabric" in _authorized_applications(["Workspace.Read.All"])
 
     user_impersonation_applications = _authorized_applications(["user_impersonation"])
     assert "dataverse" in user_impersonation_applications

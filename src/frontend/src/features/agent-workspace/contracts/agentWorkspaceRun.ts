@@ -191,6 +191,16 @@ export type NormalizedMemoryLedgerRow = Omit<
   displayValue: string;
   displayText: string;
   canRollback: boolean;
+  /**
+   * How many writes this row stands for. Repeated questions append a new ledger row
+   * every time they are answered, so rows are grouped by key for display and this
+   * records the size of the group.
+   */
+  writeCount?: number;
+  /** True when a later row rolled this key back. */
+  rolledBack?: boolean;
+  /** Tokens avoided by reusing this answer, summed across the group's reuses. */
+  tokensSaved?: number;
 };
 
 export type NormalizedMemorySafetySummaryItem = KeyValueItem;
@@ -238,6 +248,12 @@ export type TraceTimelineItem = {
   time: string;
   title: string;
   detail: string;
+  /** Raw backend fields preserved so the plain-language activity view can classify events. */
+  eventType?: string;
+  actor?: string;
+  status?: string;
+  level?: string;
+  sequence?: number;
 };
 export type KeyValueItem = {
   id: string;

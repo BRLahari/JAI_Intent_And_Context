@@ -3,6 +3,10 @@ import type { useQueryFunctionType } from "@/types/api";
 import { api } from "../../api";
 import { getURL } from "../../helpers/constants";
 import { UseRequestProcessor } from "../../services/request-processor";
+import {
+  retryOnTransientNetworkError,
+  transientNetworkRetryDelay,
+} from "@/features/agent-workspace/utils/requestErrors";
 
 export type WorkspaceUsageWindowScope = "global" | "flow" | "shared_flow";
 
@@ -64,6 +68,8 @@ export const useGetWorkspaceUserUsageWindow: useQueryFunctionType<
         ...options,
         enabled: options?.enabled,
         refetchOnWindowFocus: options?.refetchOnWindowFocus ?? false,
+        retry: options?.retry ?? retryOnTransientNetworkError,
+        retryDelay: options?.retryDelay ?? transientNetworkRetryDelay,
       },
     );
 

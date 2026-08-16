@@ -417,7 +417,7 @@ export function useWorkspaceSessions({
       status: mappedStatusFilter,
       limit,
     },
-    { enabled: false, retry: false },
+    { enabled: false },
   );
   const { refetch: getMoreSharedWorkspaceSessions } =
     useGetSharedWorkspaceSessions(
@@ -428,7 +428,7 @@ export function useWorkspaceSessions({
         limit,
         cursor: nextCursor ?? undefined,
       },
-      { enabled: false, retry: false },
+      { enabled: false },
     );
   const { mutateAsync: renameSharedWorkspaceSession } =
     usePatchRenameSharedWorkspaceSession();

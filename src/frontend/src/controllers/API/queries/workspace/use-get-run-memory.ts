@@ -3,6 +3,10 @@ import type { useQueryFunctionType } from "@/types/api";
 import { api } from "../../api";
 import { getURL } from "../../helpers/constants";
 import { UseRequestProcessor } from "../../services/request-processor";
+import {
+  retryOnTransientNetworkError,
+  transientNetworkRetryDelay,
+} from "@/features/agent-workspace/utils/requestErrors";
 
 export interface WorkspaceMemoryLedgerRow {
   id: string;
@@ -18,6 +22,8 @@ export interface WorkspaceMemoryLedgerRow {
   createdAt: string;
   traceEventId: string | null;
   source?: string | null;
+  /** Tokens this row avoided (reuse) or cost to produce (write). Counts only. */
+  tokensSaved?: number | null;
   metadata?: Record<string, unknown>;
 }
 
@@ -48,6 +54,8 @@ export const useGetWorkspaceRunMemory: useQueryFunctionType<
     getWorkspaceRunMemoryFn,
     {
       refetchOnWindowFocus: false,
+      retry: retryOnTransientNetworkError,
+      retryDelay: transientNetworkRetryDelay,
       ...options,
       enabled: !!params.runId && (options?.enabled ?? true),
     },

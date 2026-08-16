@@ -13,6 +13,77 @@ import {
 
 const DEFAULT_MEMORY_ROLLBACK_REASON = "User requested rollback from inspector";
 
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+
+/**
+ * Render a memory row's expiry as time remaining rather than an ISO timestamp.
+ *
+ * What a reader needs from this column is whether the row is still live and for how
+ * much longer, which "2026-08-08T21:42:57.283329Z" does not answer without arithmetic.
+ * The absolute value stays available as a tooltip.
+ */
+export function formatExpiry(
+  value: string | null | undefined,
+  now: number = Date.now(),
+): { label: string; title?: string } {
+  const raw = value?.trim();
+  if (!raw || raw === "—") {
+    return { label: "No expiry" };
+  }
+
+  const expiresAt = new Date(raw).getTime();
+  if (Number.isNaN(expiresAt)) {
+    // Never surface an unparsable backend value as if it were a date.
+    return { label: "No expiry" };
+  }
+
+  const title = new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(expiresAt));
+
+  const remaining = expiresAt - now;
+  if (remaining <= 0) {
+    return { label: "Expired", title };
+  }
+
+  // Round ONCE, to whole minutes, then derive hours from that. Rounding minutes
+  // independently of hours produced "3h 60m" (and "60m", and "23h 60m") whenever the
+  // leftover minutes rounded up to a full hour instead of carrying.
+  const totalMinutes = Math.max(1, Math.round(remaining / MINUTE_MS));
+  const minutesPerHour = 60;
+  const minutesPerDay = 24 * minutesPerHour;
+
+  if (totalMinutes < minutesPerHour) {
+    return { label: `Expires in ${totalMinutes}m`, title };
+  }
+  if (totalMinutes < minutesPerDay) {
+    const hours = Math.floor(totalMinutes / minutesPerHour);
+    const minutes = totalMinutes % minutesPerHour;
+    return {
+      label: minutes
+        ? `Expires in ${hours}h ${minutes}m`
+        : `Expires in ${hours}h`,
+      title,
+    };
+  }
+  const days = Math.round(totalMinutes / minutesPerDay);
+  return { label: `Expires in ${days} day${days === 1 ? "" : "s"}`, title };
+}
+
+/** "16k" reads better than "16037" in a narrow column; exact value goes in a tooltip. */
+function formatTokens(tokens: number): string {
+  if (tokens >= 1_000_000) {
+    return `${(tokens / 1_000_000).toFixed(1)}M`;
+  }
+  if (tokens >= 1_000) {
+    return `${Math.round(tokens / 1_000)}k`;
+  }
+  return String(tokens);
+}
+
 function scopeStyle(
   scope: NormalizedMemoryLedgerRow["scope"],
   theme: WorkspaceTheme,
@@ -87,6 +158,10 @@ export function MemorySection({
   }
 
   const memory = section.data;
+  const totalTokensSaved = (memory?.items ?? []).reduce(
+    (total, item) => total + (item.tokensSaved ?? 0),
+    0,
+  );
 
   if (!memory || memory.items.length === 0) {
     return <InspectorSectionEmpty title="Memory" theme={theme} />;
@@ -117,6 +192,15 @@ export function MemorySection({
               Every write is logged with reason and scope. You can rollback any
               row.
             </p>
+            {totalTokensSaved > 0 ? (
+              <p
+                className="mt-1 text-[11px] font-medium"
+                style={{ color: theme.success }}
+                title={`${totalTokensSaved.toLocaleString()} tokens not spent because answers were reused`}
+              >
+                {formatTokens(totalTokensSaved)} tokens saved by reuse
+              </p>
+            ) : null}
           </div>
           {section.isFetching ? (
             <span
@@ -146,12 +230,33 @@ export function MemorySection({
                 ) : null}
                 <div className="py-2">
                   <div className="flex items-start justify-between gap-2">
-                    <p
-                      className="text-[12px]"
-                      style={{ color: theme.textPrimary }}
-                    >
-                      {safeDisplayText}
-                    </p>
+                    <div className="min-w-0">
+                      {/* What was remembered leads. The answer itself already exists
+                          in the conversation, so it is a clamped hint for recognising
+                          which answer this row refers to, not a second copy of it. */}
+                      <p
+                        className="text-[12px] font-medium"
+                        style={{
+                          color: item.rolledBack
+                            ? theme.textTertiary
+                            : theme.textPrimary,
+                          textDecoration: item.rolledBack
+                            ? "line-through"
+                            : undefined,
+                        }}
+                      >
+                        {item.displayKey}
+                      </p>
+                      {item.displayValue && item.displayValue !== "—" ? (
+                        <p
+                          className="mt-0.5 line-clamp-2 text-[11px]"
+                          style={{ color: theme.textTertiary }}
+                          title={item.displayValue}
+                        >
+                          {item.displayValue}
+                        </p>
+                      ) : null}
+                    </div>
                     <div className="flex shrink-0 gap-1">
                       <span
                         className="rounded-full border px-2 py-0.5 text-[10px] uppercase"
@@ -176,6 +281,13 @@ export function MemorySection({
                       style={{ color: theme.textTertiary }}
                     >
                       {[
+                        item.rolledBack ? "Rolled back" : null,
+                        (item.writeCount ?? 0) > 1
+                          ? `Answered ${item.writeCount} times`
+                          : null,
+                        item.tokensSaved
+                          ? `Saved ${formatTokens(item.tokensSaved)} tokens`
+                          : null,
                         item.reason,
                         item.source ? `Source: ${item.source}` : null,
                       ]
@@ -185,8 +297,9 @@ export function MemorySection({
                     <span
                       className="shrink-0 text-[11px]"
                       style={{ color: theme.textTertiary }}
+                      title={formatExpiry(item.expiry).title}
                     >
-                      {item.expiry}
+                      {formatExpiry(item.expiry).label}
                     </span>
                   </div>
                   {item.canRollback && onRollbackMemoryRow ? (
@@ -215,67 +328,34 @@ export function MemorySection({
           })}
         </div>
       </article>
-      <article
-        className="rounded-lg border p-4"
-        style={{
-          borderColor: theme.panelBorder,
-          backgroundColor: theme.surface,
-          boxShadow: theme.shadowSoft,
-        }}
-      >
-        <h3
-          className="text-[13px] font-semibold"
-          style={{ color: theme.textPrimary }}
-        >
-          Safety
-        </h3>
-        <div
-          className="mt-2 h-px"
-          style={{ backgroundColor: theme.panelBorder }}
-        />
-        <div className="mt-2 space-y-1.5">
-          {memory.safetySummary.map((item) => (
-            <div key={item.id} className="flex justify-between gap-3">
-              <span style={{ color: theme.textTertiary }}>{item.label}</span>
-              <span
-                style={{
-                  color:
-                    item.tone === "success"
-                      ? theme.success
-                      : item.tone === "warning"
-                        ? theme.warning
-                        : theme.textPrimary,
-                }}
-              >
-                {item.value}
-              </span>
-            </div>
-          ))}
-        </div>
+      <div className="flex items-center justify-between gap-3">
         {actionError ? (
-          <p className="mt-3 text-[11px]" style={{ color: theme.error }}>
+          <p className="text-[11px]" style={{ color: theme.error }}>
             {actionError}
           </p>
-        ) : null}
-        <div className="mt-3 flex gap-2">
-          <button
-            type="button"
-            aria-label="Export memory ledger"
-            className="rounded-md border px-3 py-1.5 text-[11px] disabled:cursor-not-allowed disabled:opacity-60"
-            style={{
-              borderColor: theme.panelBorder,
-              color: theme.textSecondary,
-            }}
-            disabled={
-              !onExportMemoryLedger || actionState?.isExporting === true
-            }
-            onClick={onExportMemoryLedger}
-            title={onExportMemoryLedger ? "Export memory ledger" : undefined}
-          >
-            {actionState?.isExporting ? "Exporting…" : "Export ledger"}
-          </button>
-        </div>
-      </article>
+        ) : (
+          <span />
+        )}
+        {/* Export ledger hidden for now: not needed in the current UI. The whole
+            chain behind it stays wired (onExportMemoryLedger prop, the container's
+            handleExportMemoryLedger, the export API hook and the backend
+            /memory/export endpoint), so restoring it is uncommenting this block.
+        <button
+          type="button"
+          aria-label="Export memory ledger"
+          className="shrink-0 rounded-md border px-3 py-1.5 text-[11px] disabled:cursor-not-allowed disabled:opacity-60"
+          style={{
+            borderColor: theme.panelBorder,
+            color: theme.textSecondary,
+          }}
+          disabled={!onExportMemoryLedger || actionState?.isExporting === true}
+          onClick={onExportMemoryLedger}
+          title={onExportMemoryLedger ? "Export memory ledger" : undefined}
+        >
+          {actionState?.isExporting ? "Exporting…" : "Export ledger"}
+        </button>
+        */}
+      </div>
     </section>
   );
 }

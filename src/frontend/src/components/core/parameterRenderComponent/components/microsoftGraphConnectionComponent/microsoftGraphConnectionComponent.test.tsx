@@ -532,7 +532,7 @@ describe("MicrosoftGraphConnectionComponent", () => {
 
     expect(window.open).toHaveBeenCalledWith("", "_blank");
     expect(mutateAuthorize).toHaveBeenCalledWith(
-      { flow_id: "flow-1", return_url: "/flow/flow-1?x=1#canvas" },
+      { flow_id: "flow-1", return_url: `${window.location.origin}/flow/flow-1?x=1#canvas` },
       expect.any(Object),
     );
   });
@@ -570,7 +570,7 @@ describe("MicrosoftGraphConnectionComponent", () => {
           ? response.authorization_url
           : response.data.authorization_url;
       expect(mutateAuthorize).toHaveBeenCalledWith(
-        { flow_id: "flow-1", return_url: "/flow/flow-1?x=1#canvas" },
+        { flow_id: "flow-1", return_url: `${window.location.origin}/flow/flow-1?x=1#canvas` },
         expect.any(Object),
       );
       expect(eventListener).toHaveBeenCalledWith(
@@ -686,7 +686,7 @@ describe("MicrosoftGraphConnectionComponent", () => {
 
     expect(mutateReconsent).toHaveBeenCalledTimes(1);
     expect(mutateReconsent).toHaveBeenCalledWith(
-      { flow_id: "flow-1", return_url: "/flow/flow-1?x=1#canvas" },
+      { flow_id: "flow-1", return_url: `${window.location.origin}/flow/flow-1?x=1#canvas` },
       expect.any(Object),
     );
     expect(

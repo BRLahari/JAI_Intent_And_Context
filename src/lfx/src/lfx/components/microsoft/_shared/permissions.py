@@ -3,20 +3,35 @@
 from collections.abc import Collection, Iterable
 
 from lfx.components.microsoft._shared.errors import MISSING_PERMISSION, MicrosoftConnectorError
+from lfx.components.microsoft._shared.scopes import unqualified_scope
 
 _SCOPE_IMPLICATIONS: dict[str, frozenset[str]] = {
     "files.readwrite.all": frozenset({"files.readwrite", "files.read.all", "files.read"}),
     "files.read.all": frozenset({"files.read"}),
     "sites.readwrite.all": frozenset({"sites.read.all"}),
     "dataset.readwrite.all": frozenset({"dataset.read.all"}),
-    "fabric.readwrite.all": frozenset({"fabric.read.all"}),
+    "workspace.readwrite.all": frozenset({"workspace.read.all"}),
+    # ReadWrite implies Read by Microsoft's convention, but NOT Execute: Fabric lists
+    # Item.Execute.All as a sibling of Item.ReadWrite.All, and "Run On Demand Item Job"
+    # requires Execute specifically. Claiming the implication made the local preflight
+    # pass for fabric.run_pipeline on a connection that lacks Execute -- which matters
+    # because that operation is WRITE_HIGH, so the flow burns the user's one-shot
+    # confirmation token before Fabric rejects the call.
+    "item.readwrite.all": frozenset({"item.read.all"}),
 }
 
 
 def scope_satisfies(granted: str, required: str) -> bool:
-    """Return whether one granted Microsoft OAuth scope satisfies a required scope."""
-    granted_normalized = granted.lower()
-    required_normalized = required.lower()
+    """Return whether one granted Microsoft OAuth scope satisfies a required scope.
+
+    Both sides are reduced to the bare permission name first. Entra echoes non-Graph
+    scopes back fully qualified in some token responses and short in others, so a stored
+    grant of ``https://analysis.windows.net/powerbi/api/Workspace.Read.All`` has to
+    satisfy a requirement written as ``Workspace.Read.All`` -- otherwise a correctly
+    consented Power BI connection reports MISSING_PERMISSION for a permission it holds.
+    """
+    granted_normalized = unqualified_scope(granted).lower()
+    required_normalized = unqualified_scope(required).lower()
     return required_normalized == granted_normalized or required_normalized in _SCOPE_IMPLICATIONS.get(
         granted_normalized, frozenset()
     )

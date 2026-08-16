@@ -1491,6 +1491,16 @@ async def test_record_guardrail_decision_without_policy_id_does_not_overwrite_ma
     assert [event.check_id for event in guardrail_events] == [policy_check.id, tool_check.id]
 
 
+# The evidence response builder layers server-derived display fields on top of what a component
+# actually recorded. Assertions about recorded content filter these out, so they stay strict about
+# sanitization/redaction without pinning time-dependent derived values.
+_DERIVED_EVIDENCE_METADATA_KEYS = {"freshnessScore", "freshnessStatus"}
+
+
+def _recorded_evidence_metadata(metadata: dict) -> dict:
+    return {key: value for key, value in metadata.items() if key not in _DERIVED_EVIDENCE_METADATA_KEYS}
+
+
 async def test_workspace_guardrails_and_evidence_runtime_writers_round_trip_through_api(
     async_session: AsyncSession,
     current_user: User,
@@ -1542,7 +1552,7 @@ async def test_workspace_guardrails_and_evidence_runtime_writers_round_trip_thro
     evidence = evidence_response.json()
     assert evidence["sources"][0]["name"] == "[REDACTED]"
     assert evidence["sources"][0]["nameRedacted"] is True
-    assert evidence["sources"][0]["metadata"] == {"sequence": 1}
+    assert _recorded_evidence_metadata(evidence["sources"][0]["metadata"]) == {"sequence": 1}
 
 
 async def test_diagnostic_events_do_not_create_assistant_messages(
@@ -5518,6 +5528,82 @@ async def test_stream_workspace_run_message_updates_status_persists_messages_and
     assert {message.text for message in messages.items} == {"Hello workspace", "Hello from the assistant"}
     actor_by_text = {message.text: message.actor for message in messages.items}
     assert actor_by_text == {"Hello workspace": "user", "Hello from the assistant": "assistant"}
+
+
+async def test_stream_workspace_run_message_component_tool_build_end_does_not_terminate_stream(
+    async_session: AsyncSession,
+    current_user: User,
+    workspace_run: WorkspaceRun,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A component-as-tool "build_end" must not end the workspace stream.
+
+    ``lfx/base/tools/component_tool.py`` emits ``build_end`` in a ``finally:`` block after every
+    component-as-tool invocation, scoped to that component via ``{"id": <component id>}``. Only the
+    graph-level ``end`` event is terminal.
+
+    Regression: the workspace stream used to treat ``build_end`` as terminal, so the moment an agent
+    called its first tool the stream broke out and finalized the run. Everything the agent produced
+    afterwards -- its tokens and its completed assistant message -- arrived with nobody listening,
+    and the run was marked FAILED with "no_visible_assistant_response" even though the build went on
+    to finish successfully. Every tool-calling agent flow was affected.
+    """
+    workspace_run.status = WorkspaceRunStatus.PENDING
+    await _persist(async_session, workspace_run)
+    fake_queue_service = _WorkspaceStreamFakeQueueService()
+    assistant_message = MessageTable(
+        text="Answer produced after the tool call",
+        sender="Machine",
+        sender_name="AI",
+        session_id=workspace_run.session_id,
+        flow_id=workspace_run.flow_id,
+        content_blocks=[],
+        category="message",
+    )
+
+    async def fake_start_flow_build(**_kwargs):
+        async_session.add(assistant_message)
+        await async_session.commit()
+        await async_session.refresh(assistant_message)
+        fake_queue_service.set_events(
+            [
+                # The agent invokes a component-as-tool; the wrapper brackets it with
+                # build_start/build_end carrying the component id.
+                {"event": "build_start", "data": {"id": "SQLComponent-1ZWDK"}},
+                {"event": "build_end", "data": {"id": "SQLComponent-1ZWDK"}},
+                # Everything below used to be dropped because the stream had already terminated.
+                {"event": "token", "data": {"chunk": "Answer"}},
+                {
+                    "event": "add_message",
+                    "data": {"id": str(assistant_message.id), "properties": {"state": "complete"}},
+                },
+                {"event": "end", "data": {}},
+            ]
+        )
+        return "workspace-tool-build-end-job"
+
+    monkeypatch.setattr("langflow.services.workspace.service.get_queue_service", lambda: fake_queue_service)
+    monkeypatch.setattr("langflow.services.workspace.service._start_workspace_flow_build", fake_start_flow_build)
+
+    events = await _collect_workspace_stream_events(
+        WorkspaceRunService.stream_run_message(
+            session=async_session,
+            current_user=current_user,
+            run=workspace_run,
+            payload=WorkspaceRunMessageCreate(text="Which SKUs are at highest stockout risk?"),
+        )
+    )
+
+    event_names = [event["event"] for event in events]
+    # Post-tool events were consumed rather than dropped.
+    assert "message.delta" in event_names
+    assert "message.completed" in event_names
+    assert events[-1]["payload"]["payload"]["status"] == "COMPLETED"
+
+    await async_session.refresh(workspace_run)
+    assert workspace_run.status == WorkspaceRunStatus.COMPLETED
+    messages = await WorkspaceRunService.list_run_messages(async_session, current_user, workspace_run.id)
+    assert "Answer produced after the tool call" in {message.text for message in messages.items}
 
 
 def _workspace_preflight_node(

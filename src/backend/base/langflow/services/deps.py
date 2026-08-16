@@ -291,3 +291,10 @@ def get_telemetry_writer_service():
     from langflow.services.telemetry_writer.factory import TelemetryWriterServiceFactory
 
     return get_service(ServiceType.TELEMETRY_WRITER_SERVICE, TelemetryWriterServiceFactory())
+
+
+def get_answer_cache_service():
+    """Retrieves the AnswerCacheService instance from the service manager."""
+    from langflow.services.answer_cache.factory import AnswerCacheServiceFactory
+
+    return get_service(ServiceType.ANSWER_CACHE_SERVICE, AnswerCacheServiceFactory())

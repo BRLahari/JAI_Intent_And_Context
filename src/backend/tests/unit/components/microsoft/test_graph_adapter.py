@@ -514,7 +514,11 @@ async def test_graph_adapter_maps_powerpoint_fixed_paths(operation, payload, met
 @pytest.mark.asyncio
 @respx.mock
 async def test_graph_adapter_powerpoint_search_filters_extensions_and_encodes_segments() -> None:
-    route = respx.get(_ppt_url("/drives/drive%2F1/root/search(q='quarterly+plan')")).mock(
+    # The term is interpolated into a path segment, so a space must be percent-encoded. This
+    # previously expected "quarterly+plan": quote_plus is the form-encoding function, and "+"
+    # is only decoded back to a space in a query string -- in a path it is a literal plus, so
+    # every multi-word search matched a token nobody has.
+    route = respx.get(_ppt_url("/drives/drive%2F1/root/search(q='quarterly%20plan')")).mock(
         return_value=httpx.Response(
             200,
             json={

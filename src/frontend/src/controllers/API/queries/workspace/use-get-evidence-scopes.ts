@@ -3,6 +3,10 @@ import type { useQueryFunctionType } from "@/types/api";
 import { api } from "../../api";
 import { getURL } from "../../helpers/constants";
 import { UseRequestProcessor } from "../../services/request-processor";
+import {
+  retryOnTransientNetworkError,
+  transientNetworkRetryDelay,
+} from "@/features/agent-workspace/utils/requestErrors";
 
 export interface WorkspaceEvidenceScopeItem {
   scope: string;
@@ -50,6 +54,8 @@ export const useGetWorkspaceEvidenceScopes: useQueryFunctionType<
       getWorkspaceEvidenceScopesFn,
       {
         refetchOnWindowFocus: false,
+        retry: retryOnTransientNetworkError,
+        retryDelay: transientNetworkRetryDelay,
         ...options,
         enabled: options?.enabled ?? true,
       },

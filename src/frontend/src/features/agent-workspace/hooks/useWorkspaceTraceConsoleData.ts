@@ -256,15 +256,15 @@ export const useWorkspaceTraceConsoleData = ({
 
   const runEventsQuery = useGetWorkspaceRunEvents(
     { runId: selectedRunScopedQueryId, limit: 100 },
-    { enabled: consoleRawEventsEnabled, retry: false },
+    { enabled: consoleRawEventsEnabled },
   );
   const traceSummaryQuery = useGetWorkspaceRunTraceSummary(
     { runId: selectedRunScopedQueryId },
-    { enabled: consoleTraceEnabled, retry: false },
+    { enabled: consoleTraceEnabled },
   );
   const traceQuery = useGetWorkspaceRunTrace(
     { runId: selectedRunScopedQueryId },
-    { enabled: consoleTraceEnabled, retry: false },
+    { enabled: consoleTraceEnabled },
   );
   const lastConsoleWorkspaceRunTraceRef = useRef<{
     runId?: string;
@@ -284,11 +284,11 @@ export const useWorkspaceTraceConsoleData = ({
 
   const guardrailsQuery = useGetWorkspaceRunGuardrails(
     { runId: selectedRunScopedQueryId },
-    { enabled: consoleGuardrailsEnabled, retry: false },
+    { enabled: consoleGuardrailsEnabled },
   );
   const opsQuery = useGetWorkspaceRunOps(
     { runId: selectedRunScopedQueryId },
-    { enabled: consoleOpsEnabled, retry: false },
+    { enabled: consoleOpsEnabled },
   );
 
   const traceConsoleRun = useMemo<AgentWorkspaceRun>(() => {
@@ -338,9 +338,9 @@ export const useWorkspaceTraceConsoleData = ({
       consoleGuardrailsSummary.status === "failed";
     const hasConsoleGuardrailsData = Boolean(
       guardrailsQuery.data &&
-        (hasMeaningfulConsoleGuardrailsSummary ||
-          consoleGuardrailChecks.length > 0 ||
-          consoleGuardrailEvents.length > 0),
+      (hasMeaningfulConsoleGuardrailsSummary ||
+        consoleGuardrailChecks.length > 0 ||
+        consoleGuardrailEvents.length > 0),
     );
 
     // Bottom console diagnostics are intentionally modeled independently from

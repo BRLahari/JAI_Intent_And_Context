@@ -45,6 +45,8 @@ from .transactions import TransactionTable
 from .user import User
 from .variable import Variable
 from .workspace import (
+    WorkspaceAnswerCacheEntry,
+    WorkspaceAnswerCacheProbe,
     WorkspaceApprovalRequest,
     WorkspaceEvidenceSource,
     WorkspaceGuardrailCheck,
@@ -104,6 +106,8 @@ __all__ = [
     "UserGroupPermission",
     "Variable",
     "WorkflowGroupAssignment",
+    "WorkspaceAnswerCacheEntry",
+    "WorkspaceAnswerCacheProbe",
     "WorkspaceApprovalRequest",
     "WorkspaceEvidenceSource",
     "WorkspaceGuardrailCheck",

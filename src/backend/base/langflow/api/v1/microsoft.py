@@ -24,7 +24,15 @@ from lfx.components.microsoft._shared.schemas import (
     MicrosoftInvokeResponse,
     MicrosoftOperationMetadata,
 )
-from lfx.components.microsoft._shared.scopes import APPROVED_MICROSOFT_SCOPE_SET, REQUIRED_BASE_SCOPES
+from lfx.components.microsoft._shared.scopes import (
+    APPROVED_MICROSOFT_SCOPE_SET,
+    OIDC_SCOPES,
+    REQUIRED_BASE_SCOPES,
+    SCOPES_BY_API_FAMILY,
+    resource_prefix_for,
+    resource_qualified_scope,
+    unqualified_scope,
+)
 from lfx.components.microsoft.connector_service.audit import (
     is_sensitive_key,
     list_audit_events,
@@ -45,13 +53,14 @@ from lfx.components.microsoft.connector_service.connections import (
     revoke_connection,
 )
 from lfx.components.microsoft.connector_service.invoke import invoke_microsoft_operation
-from lfx.components.microsoft.connector_service.registry import list_operation_specs
+from lfx.components.microsoft.connector_service.registry import get_operation_spec, list_operation_specs
 from lfx.components.microsoft.connector_service.security import (
     extract_connector_headers,
     verify_internal_api_key,
     verify_internal_user_request,
 )
 from lfx.components.microsoft.connector_service.settings import MicrosoftConnectorSettings
+from lfx.log.logger import logger
 from pydantic import Field, ValidationError
 from sqlmodel import select
 
@@ -62,6 +71,7 @@ from langflow.api.v1.microsoft_dependencies import (
     microsoft_repository,
     require_connection_owner,
 )
+from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.microsoft_connector.model import (
     MicrosoftAuditLog,
     MicrosoftConfirmation,
@@ -70,6 +80,10 @@ from langflow.services.database.models.microsoft_connector.model import (
 )
 
 router = APIRouter(prefix="/microsoft", tags=["Microsoft Connector"])
+
+# Matches the default on every Microsoft component's connection_slot input, so a node
+# that never had the field touched still resolves to the slot it actually uses.
+_DEFAULT_CONNECTION_SLOT = "default"
 
 _CONFIRMATION_CODE_CONTRACTS = {
     "CONFIRMATION_EXPIRED": ("The confirmation has expired.", status.HTTP_409_CONFLICT),
@@ -354,14 +368,17 @@ async def authorize_microsoft_connection_slot(
     current_user: CurrentActiveUser,
 ) -> MicrosoftConnectionObjectResponse:
     _ensure_connector_enabled()
+    applications = await _resolve_consent_applications(
+        session, payload.flow_id, connection_slot, payload.requested_applications, current_user.id
+    )
     create_payload = MicrosoftConnectionCreateRequest(
-        service=ServiceName.GRAPH,
-        requested_scopes=_authorize_requested_scopes(payload.requested_scopes, payload.requested_applications),
+        service=_consent_service(applications),
+        requested_scopes=_authorize_requested_scopes(payload.requested_scopes, applications),
         metadata={
             "flow_id": payload.flow_id,
             "connection_slot": connection_slot,
-            "requested_applications": payload.requested_applications,
-            "requested_application_summaries": _requested_application_summaries(payload.requested_applications),
+            "requested_applications": applications,
+            "requested_application_summaries": _requested_application_summaries(applications),
             "return_url": payload.return_url,
             "slot_operation": "authorize",
         },
@@ -404,17 +421,18 @@ async def reconsent_microsoft_connection_slot(
 ) -> MicrosoftConnectionObjectResponse:
     _ensure_connector_enabled()
     existing = await _get_active_slot_binding(session, current_user, payload.flow_id, connection_slot)
-    requested_scopes = await _reconsent_requested_scopes(
-        session, existing, payload.missing_scopes, payload.applications
+    applications = await _resolve_reconsent_applications(
+        session, existing, payload.flow_id, connection_slot, payload.applications, current_user.id
     )
+    requested_scopes = await _reconsent_requested_scopes(session, existing, payload.missing_scopes, applications)
     create_payload = MicrosoftConnectionCreateRequest(
-        service=ServiceName.GRAPH,
+        service=_consent_service(applications),
         requested_scopes=requested_scopes,
         metadata={
             "flow_id": payload.flow_id,
             "connection_slot": connection_slot,
-            "requested_applications": payload.applications,
-            "requested_application_summaries": _requested_application_summaries(payload.applications),
+            "requested_applications": applications,
+            "requested_application_summaries": _requested_application_summaries(applications),
             "return_url": payload.return_url,
             "slot_operation": "reconsent",
             "replace_connection_id": existing.connection_id if existing is not None else None,
@@ -676,11 +694,194 @@ async def delete_microsoft_connection(
 
 _APPLICATION_SCOPE_REQUIREMENTS: dict[str, set[str]] = {}
 _APPLICATION_DISPLAY_NAMES: dict[str, str] = {}
+_APPLICATION_API_FAMILIES: dict[str, ApiFamily] = {}
 for operation_spec in list_operation_specs():
     _APPLICATION_DISPLAY_NAMES.setdefault(operation_spec.application, operation_spec.display_name)
+    _APPLICATION_API_FAMILIES.setdefault(operation_spec.application, operation_spec.api_family)
     _APPLICATION_SCOPE_REQUIREMENTS.setdefault(operation_spec.application, set()).update(
         scope for scope in operation_spec.required_scopes if scope in APPROVED_MICROSOFT_SCOPE_SET
     )
+
+
+def _consent_api_family(applications: list[str]) -> ApiFamily:
+    """Resolve the single Microsoft resource this consent request is for.
+
+    Entra issues an authorization for one resource at a time, so a request covering both
+    Outlook and Power BI cannot be granted -- it fails at the Microsoft login page with an
+    invalid-scope error that says nothing about which scope was wrong. Refusing it here
+    turns that into an answerable message, and the connection slot model already supports
+    holding one connection per service.
+    """
+    # OperationSpec stores api_family as its string value, not the enum member, so this
+    # coerces rather than trusting the registry to hand back an ApiFamily. Without it the
+    # identity checks downstream (``family is ApiFamily.DATAVERSE_WEB_API``) silently fail
+    # and the mixed-resource guard raises AttributeError on ``.value`` -- a 500 where the
+    # whole point was to return an explanatory 400.
+    families = {
+        ApiFamily(_APPLICATION_API_FAMILIES[application])
+        for application in applications
+        if application in _APPLICATION_API_FAMILIES
+    }
+    if len(families) > 1:
+        names = sorted(family.value for family in families)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "A Microsoft connection covers one service at a time, and these applications span "
+                f"{', '.join(names)}. Connect them as separate connections."
+            ),
+        )
+    return families.pop() if families else ApiFamily.MICROSOFT_GRAPH
+
+
+_SERVICE_BY_API_FAMILY: dict[ApiFamily, ServiceName] = {
+    ApiFamily.MICROSOFT_GRAPH: ServiceName.GRAPH,
+    ApiFamily.POWERBI_REST: ServiceName.POWERBI,
+    ApiFamily.FABRIC_REST: ServiceName.FABRIC,
+    ApiFamily.DATAVERSE_WEB_API: ServiceName.DATAVERSE,
+}
+
+
+async def _applications_wired_to_slot(
+    session: Any, flow_id: str, connection_slot: str, user_id: Any = None
+) -> list[str]:
+    """Applications whose components sit on ``connection_slot`` in ``flow_id``.
+
+    The connect button sends only ``{flow_id, return_url}`` -- there is no field anywhere
+    in the UI for naming a service -- so ``requested_applications`` always arrives empty
+    and every consent is built for Microsoft Graph. That is survivable for Graph, whose
+    permissions the tenant has already admin-consented, but it makes Power BI, Fabric and
+    Dataverse unreachable: their consent has to name their resource, and nothing was
+    naming it.
+
+    The flow already carries the answer. A slot is only useful because components are
+    bound to it, so the components bound to it are exactly the applications its connection
+    needs to cover -- derived from the registry via each node's selected operation rather
+    than a hand-maintained component-to-application map.
+    """
+    try:
+        flow_uuid = UUID(str(flow_id))
+    except ValueError:
+        # flow_id is an unconstrained string end-to-end (the slot table stores it as one),
+        # so a non-UUID value is a legitimate request with no Flow row behind it, not a
+        # server error. Returning [] reproduces the pre-inference behaviour exactly.
+        return []
+
+    statement = select(Flow).where(Flow.id == flow_uuid)
+    if user_id is not None:
+        # Consent must never be shaped by a flow the caller does not own: without this a
+        # user could point the authorize call at someone else's flow_id and have the
+        # applications -- and therefore the scopes requested -- chosen by its nodes.
+        statement = statement.where(Flow.user_id == user_id)
+    flow = (await session.exec(statement)).first()
+    data = getattr(flow, "data", None) if flow is not None else None
+    if not isinstance(data, dict):
+        return []
+
+    applications: list[str] = []
+    for node in data.get("nodes") or []:
+        # Hand-edited or partially-migrated flows contain nodes whose data/node/template
+        # are absent or not mappings. A consent request must not 500 over one bad node.
+        if not isinstance(node, dict):
+            continue
+        node_data = node.get("data")
+        node_body = node_data.get("node") if isinstance(node_data, dict) else None
+        template = node_body.get("template") if isinstance(node_body, dict) else None
+        if not isinstance(template, dict):
+            continue
+        slot_field = template.get("connection_slot")
+        operation_field = template.get("operation")
+        slot = slot_field.get("value") if isinstance(slot_field, dict) else None
+        operation = operation_field.get("value") if isinstance(operation_field, dict) else None
+        if operation is not None and not isinstance(operation, str):
+            continue
+        if str(slot or _DEFAULT_CONNECTION_SLOT) != connection_slot or not operation:
+            continue
+        try:
+            applications.append(get_operation_spec(str(operation)).application)
+        except (KeyError, ValueError) as exc:
+            # A node naming an operation the registry does not know is a stale or
+            # hand-edited flow. Skipping it costs that component's scopes; failing the
+            # whole consent over it would cost the user every other component too.
+            logger.debug(f"Microsoft consent skipped unknown operation {operation!r} on slot {connection_slot}: {exc}")
+    return list(dict.fromkeys(applications))
+
+
+async def _resolve_consent_applications(
+    session: Any,
+    flow_id: str,
+    connection_slot: str,
+    requested: list[str],
+    user_id: Any = None,
+) -> list[str]:
+    """Applications to build this consent for, inferring them only when it cannot regress.
+
+    An explicit request always wins. Otherwise the slot's own components are consulted --
+    but the result is used *only* when it contains no Graph application. That guard is what
+    keeps this from touching the working path: a Graph consent already succeeds today on
+    the tenant's admin consent, so widening what it asks for would change a flow that
+    works. A non-Graph consent cannot succeed at all without naming its resource, so there
+    is nothing there to regress.
+    """
+    if requested:
+        return requested
+    inferred = await _applications_wired_to_slot(session, flow_id, connection_slot, user_id)
+    if not inferred:
+        return []
+    families = {ApiFamily(_APPLICATION_API_FAMILIES[app]) for app in inferred if app in _APPLICATION_API_FAMILIES}
+    if not families or ApiFamily.MICROSOFT_GRAPH in families:
+        return []
+    return inferred
+
+
+def _consent_service(applications: list[str]) -> ServiceName:
+    """The service a new connection records for itself.
+
+    Both connection routes hardcoded GRAPH, which was harmless while every connection was
+    a Graph connection: the adapter is chosen from the operation's own registry entry, not
+    from here. It is only the label reported back to the UI -- but a Power BI connection
+    describing itself as "graph" is exactly the sort of thing someone later reads as
+    authoritative.
+    """
+    return _SERVICE_BY_API_FAMILY.get(_consent_api_family(applications), ServiceName.GRAPH)
+
+
+def _qualify_scopes(scopes: list[str], api_family: ApiFamily) -> list[str]:
+    """Resource-qualify the scopes that belong to ``api_family``, dropping the rest.
+
+    Filtering is not optional. The re-consent path seeds its request with the existing
+    connection's granted scopes so a re-consent never narrows what the user already
+    approved -- but those belong to whichever resource that connection was for. Qualifying
+    them all with this family's prefix would ask Entra for
+    ``https://analysis.windows.net/powerbi/api/Mail.Read``, a permission no resource
+    publishes, and the whole consent request fails.
+
+    Dropping them is correct rather than lossy: one connection covers one resource, so a
+    Graph scope has no meaning in a Power BI consent and is already held by the Graph
+    connection that keeps its own grant.
+
+    A Dataverse consent needs the environment origin as its prefix; without one configured
+    there is no valid scope to request, so the caller gets an actionable 400 rather than a
+    login page that rejects the request.
+    """
+    environment_url = MicrosoftConnectorSettings().dataverse_environment_url
+    if api_family is ApiFamily.DATAVERSE_WEB_API and not environment_url:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Connecting Dataverse or Dynamics 365 requires the environment URL. Set "
+                "LANGFLOW_MICROSOFT_DATAVERSE_ENVIRONMENT_URL to your environment origin "
+                "(for example https://contoso.crm.dynamics.com)."
+            ),
+        )
+    # OIDC scopes rather than REQUIRED_BASE_SCOPES: the latter carries User.Read, a Graph
+    # permission, and letting it through makes a Power BI request span two resources.
+    owned = set(SCOPES_BY_API_FAMILY.get(api_family, ())) | set(OIDC_SCOPES)
+    return [
+        resource_qualified_scope(api_family, scope, environment_url=environment_url)
+        for scope in scopes
+        if scope in owned
+    ]
 
 
 def _authorize_requested_scopes(requested_scopes: list[str], applications: list[str]) -> list[str]:
@@ -688,7 +889,7 @@ def _authorize_requested_scopes(requested_scopes: list[str], applications: list[
     for application in applications:
         authorized_scopes.extend(_APPLICATION_SCOPE_REQUIREMENTS.get(application, set()))
     authorized_scopes.extend(REQUIRED_BASE_SCOPES)
-    return _approved_scope_union(authorized_scopes)
+    return _qualify_scopes(_approved_scope_union(authorized_scopes), _consent_api_family(applications))
 
 
 async def _reconsent_requested_scopes(
@@ -710,11 +911,78 @@ async def _reconsent_requested_scopes(
     for application in applications:
         requested_scopes.extend(_APPLICATION_SCOPE_REQUIREMENTS.get(application, set()))
     requested_scopes.extend(REQUIRED_BASE_SCOPES)
-    return _approved_scope_union(requested_scopes)
+    return _qualify_scopes(_approved_scope_union(requested_scopes), _consent_api_family(applications))
+
+
+def _family_of_existing_grant(granted_scopes: list[str]) -> ApiFamily | None:
+    """Which resource an existing connection was consented for, read from its own grant.
+
+    A resource-qualified scope carries its owner in the prefix, so the connection itself
+    records which service it is for. This is the fallback that keeps a re-consent on its
+    original resource when the caller names no applications.
+    """
+    environment_url = MicrosoftConnectorSettings().dataverse_environment_url
+    for family in (ApiFamily.POWERBI_REST, ApiFamily.FABRIC_REST, ApiFamily.DATAVERSE_WEB_API):
+        try:
+            prefix = resource_prefix_for(family, environment_url=environment_url).casefold()
+        except ValueError:
+            continue
+        if any(str(scope).strip().casefold().startswith(f"{prefix}/") for scope in granted_scopes):
+            return family
+    return None
+
+
+async def _resolve_reconsent_applications(
+    session: Any,
+    existing: MicrosoftConnectionSlot | None,
+    flow_id: str,
+    connection_slot: str,
+    requested: list[str],
+    user_id: Any = None,
+) -> list[str]:
+    """Applications for a re-consent, defaulting to the ones the slot is already for.
+
+    The UI's reconnect button posts no applications at all, so a re-consent built from
+    that alone resolved to Microsoft Graph -- and since re-consent *replaces* the slot's
+    connection and revokes the old one, clicking it on a working Power BI, Fabric or
+    Dataverse slot swapped it for a Graph connection holding only ``offline_access``.
+    Every operation on that slot then failed MISSING_PERMISSION, and clicking the button
+    again reproduced it.
+
+    The existing grant is consulted before the flow's nodes because it is the stronger
+    evidence: it records what the user actually consented to, whereas the nodes only say
+    what is currently wired up.
+    """
+    if requested:
+        return requested
+
+    if existing is not None:
+        existing_connection = (
+            await session.exec(
+                select(MicrosoftConnection).where(MicrosoftConnection.connection_id == existing.connection_id)
+            )
+        ).first()
+        family = _family_of_existing_grant(list(getattr(existing_connection, "granted_scopes", None) or []))
+        if family is not None:
+            return [
+                application
+                for application, application_family in _APPLICATION_API_FAMILIES.items()
+                if ApiFamily(application_family) is family
+            ]
+
+    return await _resolve_consent_applications(session, flow_id, connection_slot, [], user_id)
 
 
 def _approved_scope_union(scopes: list[str]) -> list[str]:
-    return list(dict.fromkeys(scope for scope in scopes if scope in APPROVED_MICROSOFT_SCOPE_SET))
+    """Reduce to approved, de-duplicated bare permission names.
+
+    Stored grants may already be resource-qualified, so they are unqualified first --
+    otherwise a re-consent would drop every previously granted non-Graph scope as
+    "unapproved" and silently narrow the connection.
+    """
+    return list(
+        dict.fromkeys(bare for scope in scopes if (bare := unqualified_scope(scope)) in APPROVED_MICROSOFT_SCOPE_SET)
+    )
 
 
 def _requested_application_summaries(applications: list[str]) -> list[str]:
@@ -722,12 +990,46 @@ def _requested_application_summaries(applications: list[str]) -> list[str]:
     return [_APPLICATION_DISPLAY_NAMES.get(application, application) for application in applications]
 
 
+def _scope_matches_family(granted: str, api_family: ApiFamily, environment_url: str | None = None) -> bool:
+    """Whether a granted scope belongs to ``api_family``'s resource.
+
+    Power BI and Fabric both publish ``Workspace.Read.All``. Comparing bare names alone
+    would report Fabric as authorized on a Power BI-only connection, so a qualified grant
+    is additionally checked against the resource that owns it. Bare grants carry no
+    resource and are accepted, which is the pre-existing Graph behaviour.
+
+    The comparison is on the *prefix*, not on a rebuilt qualified string. Rebuilding via
+    ``resource_qualified_scope`` returns Graph scopes unqualified by design, so a
+    Graph-qualified grant -- which Entra does sometimes echo back -- never matched itself
+    and dropped every Graph application out of the reported list.
+    """
+    candidate = str(granted).strip()
+    if not candidate.startswith("https://"):
+        return True
+    try:
+        expected_prefix = resource_prefix_for(api_family, environment_url=environment_url)
+    except ValueError:
+        return False
+    return candidate.casefold().startswith(f"{expected_prefix.casefold()}/")
+
+
 def _authorized_applications(scopes: list[str]) -> list[str]:
-    return [
-        app
-        for app, required_scopes in _APPLICATION_SCOPE_REQUIREMENTS.items()
-        if any(has_implied_scope(scopes, required_scope) for required_scope in required_scopes)
-    ]
+    # The settings object and the per-family scope filter are both built once here rather
+    # than inside the comparison: the previous shape constructed MicrosoftConnectorSettings
+    # once per (application x required scope x granted scope), which blocked the event loop
+    # for a fifth of a second on every connection-slot read.
+    environment_url = MicrosoftConnectorSettings().dataverse_environment_url
+    by_family: dict[ApiFamily, list[str]] = {}
+    for family in {ApiFamily(value) for value in _APPLICATION_API_FAMILIES.values()}:
+        by_family[family] = [scope for scope in scopes if _scope_matches_family(scope, family, environment_url)]
+
+    authorized: list[str] = []
+    for app, required_scopes in _APPLICATION_SCOPE_REQUIREMENTS.items():
+        family = ApiFamily(_APPLICATION_API_FAMILIES.get(app, ApiFamily.MICROSOFT_GRAPH))
+        candidates = by_family.get(family, [])
+        if any(has_implied_scope(candidates, required_scope) for required_scope in required_scopes):
+            authorized.append(app)
+    return authorized
 
 
 def _connection_object_response(

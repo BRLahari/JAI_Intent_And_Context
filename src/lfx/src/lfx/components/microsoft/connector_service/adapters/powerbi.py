@@ -14,6 +14,7 @@ from lfx.components.microsoft.connector_service.adapters.base import (
     BaseMicrosoftAdapter,
     MicrosoftAdapterError,
     RateLimitError,
+    require_field,
 )
 from lfx.components.microsoft.connector_service.settings import MicrosoftConnectorSettings
 
@@ -22,6 +23,8 @@ if TYPE_CHECKING:
     from lfx.components.microsoft.connector_service.registry.operation_spec import OperationSpec
 
 
+REPORT_HINT = "Call powerbi.list_reports to get one."
+DATASET_HINT = "Call powerbi.list_datasets to get one."
 _POWERBI_BASE_URL = "https://api.powerbi.com/v1.0/myorg"
 _HTTP_TOO_MANY_REQUESTS = 429
 _REQUEST_ID_HEADERS = ("request-id", "client-request-id", "x-ms-request-id", "x-ms-correlation-id")
@@ -50,9 +53,20 @@ def _segment(value: Any) -> str:
     return quote(str(value), safe="")
 
 
+# Power BI's REST surface is OData, so paging and filtering are "$top"/"$filter". The
+# registry advertises them without the "$", and forwarding the bare names sent Power BI a
+# parameter it does not recognise and silently drops -- so "list my first 5 workspaces"
+# returned every workspace and the model reported the first five as if that were all.
+_POWERBI_QUERY_NAMES = {"top": "$top", "filter": "$filter", "skip": "$skip"}
+
+
 def _optional_params(payload: Mapping[str, Any], *fields: str) -> dict[str, Any]:
     """Build Power BI query params from allow-listed registry fields only."""
-    return {field: payload[field] for field in fields if payload.get(field) not in (None, "")}
+    return {
+        _POWERBI_QUERY_NAMES.get(field, field): payload[field]
+        for field in fields
+        if payload.get(field) not in (None, "")
+    }
 
 
 def _optional_json(payload: Mapping[str, Any], *fields: str) -> dict[str, Any]:
@@ -126,7 +140,8 @@ def _datasets_list_request(payload: Mapping[str, Any]) -> _PowerBIRequest:
 
 
 def _report_metadata_request(payload: Mapping[str, Any]) -> _PowerBIRequest:
-    return _PowerBIRequest("GET", f"{_workspace_path(payload)}/reports/{_segment(payload.get('report_id'))}")
+    report_id = require_field(payload, "report_id", "powerbi.get_report_metadata", hint=REPORT_HINT)
+    return _PowerBIRequest("GET", f"{_workspace_path(payload)}/reports/{_segment(report_id)}")
 
 
 def _report_result(response: httpx.Response) -> dict[str, Any]:
@@ -136,11 +151,15 @@ def _report_result(response: httpx.Response) -> dict[str, Any]:
 
 def _dataset_query_request(payload: Mapping[str, Any]) -> _PowerBIRequest:
     # Query text is only forwarded in the request body to the fixed executeQueries mapping; it is never logged here.
+    dataset_id = require_field(payload, "dataset_id", "powerbi.query_dataset", hint=DATASET_HINT)
     query = payload.get("query")
     queries = query if isinstance(query, list) else [{"query": str(query or "")}]
+    # A dataset in the caller's own "My workspace" has no group id, and list_datasets
+    # returns dataset ids without one. Hardcoding /groups/ built "/groups/None/..." for
+    # exactly the datasets a personal user is most likely to ask about.
     return _PowerBIRequest(
         "POST",
-        f"/groups/{_segment(payload.get('workspace_id'))}/datasets/{_segment(payload.get('dataset_id'))}/executeQueries",
+        f"{_workspace_path(payload)}/datasets/{_segment(dataset_id)}/executeQueries",
         json={"queries": queries},
     )
 
@@ -151,9 +170,10 @@ def _query_result(response: httpx.Response) -> dict[str, Any]:
 
 
 def _dataset_refresh_request(payload: Mapping[str, Any]) -> _PowerBIRequest:
+    dataset_id = require_field(payload, "dataset_id", "powerbi.refresh_dataset", hint=DATASET_HINT)
     return _PowerBIRequest(
         "POST",
-        f"/groups/{_segment(payload.get('workspace_id'))}/datasets/{_segment(payload.get('dataset_id'))}/refreshes",
+        f"{_workspace_path(payload)}/datasets/{_segment(dataset_id)}/refreshes",
         json=_optional_json(payload, "notify_option"),
     )
 
@@ -214,7 +234,11 @@ class PowerBIAdapter(BaseMicrosoftAdapter):
                     powerbi_request.method,
                     powerbi_request.path,
                     params=dict(powerbi_request.params or {}),
-                    json=dict(powerbi_request.json or {}),
+                    # Only send a body when there is one. An empty ``{}`` still sets
+                    # Content-Type: application/json and a request body on a GET, which
+                    # Power BI's gateway answers with 404 -- an error that reads like a
+                    # wrong URL rather than a malformed request.
+                    json=dict(powerbi_request.json) if powerbi_request.json else None,
                     headers=headers,
                 )
         except httpx.HTTPError as exc:

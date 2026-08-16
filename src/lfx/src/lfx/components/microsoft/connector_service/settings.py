@@ -71,12 +71,19 @@ class MicrosoftConnectorSettings(BaseSettings):
     allowed_tenants: tuple[str, ...] = Field(default_factory=tuple)
     blocked_tenants: tuple[str, ...] = Field(default_factory=tuple)
 
+    # Dataverse addresses the customer's own environment origin rather than a fixed
+    # Microsoft hostname, and that origin is also the token audience. It is deployment
+    # configuration, not a per-call argument: letting a payload choose it would let a
+    # flow point the user's credentials at an arbitrary host. Connection metadata may
+    # still override it for tenants running more than one environment.
+    dataverse_environment_url: str | None = None
+
     confirmation_ttl_seconds: int = Field(default=600, gt=0)
     destructive_operations_enabled: bool = False
     oauth_state_ttl_seconds: int = Field(default=600, gt=0)
     http_timeout_seconds: float = Field(default=30.0, gt=0)
 
-    @field_validator("client_id", "tenant_id", "redirect_uri", mode="before")
+    @field_validator("client_id", "tenant_id", "redirect_uri", "dataverse_environment_url", mode="before")
     @classmethod
     def _blank_strings_to_none(cls, value: Any) -> Any:
         if isinstance(value, str):
