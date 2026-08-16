@@ -86,11 +86,11 @@ describe("useWorkspaceRunSelection", () => {
     expect(result.current.isPersistedRunSelected).toBe(false);
     expect(mockUseGetWorkspaceRunDetail).toHaveBeenCalledWith(
       { runId: undefined },
-      { enabled: false, retry: false },
+      { enabled: false },
     );
     expect(mockUseGetWorkspaceRunMessages).toHaveBeenCalledWith(
       { runId: undefined, limit: 50, order_by: "timestamp" },
-      { enabled: false, retry: false },
+      { enabled: false },
     );
   });
 
@@ -111,7 +111,7 @@ describe("useWorkspaceRunSelection", () => {
     expect(result.current.selectedRunScopedQueryId).toBeUndefined();
     expect(mockUseGetWorkspaceRunTopBar).toHaveBeenCalledWith(
       { runId: undefined },
-      { enabled: false, retry: false },
+      { enabled: false },
     );
   });
 
@@ -127,7 +127,7 @@ describe("useWorkspaceRunSelection", () => {
     expect(result.current.selectedRun).toBe(selectedRun);
     expect(mockUseGetWorkspaceRunDetail).toHaveBeenCalledWith(
       { runId: "run-1" },
-      { enabled: true, retry: false },
+      { enabled: true },
     );
   });
 

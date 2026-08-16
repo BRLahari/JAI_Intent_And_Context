@@ -358,27 +358,27 @@ export const useWorkspaceInspectorData = ({
   // TraceConsole so tab/collapse state in one surface cannot trigger the other.
   const guardrailsQuery = useGetWorkspaceRunGuardrails(
     { runId: selectedRunScopedQueryId },
-    { enabled: mainGuardrailsEnabled, retry: false },
+    { enabled: mainGuardrailsEnabled },
   );
   const evidenceQuery = useGetWorkspaceRunEvidence(
     { runId: selectedRunScopedQueryId },
-    { enabled: inspectorEvidenceEnabled, retry: false },
+    { enabled: inspectorEvidenceEnabled },
   );
   const traceSummaryQuery = useGetWorkspaceRunTraceSummary(
     { runId: selectedRunScopedQueryId },
-    { enabled: mainTraceEnabled, retry: false },
+    { enabled: mainTraceEnabled },
   );
   const traceQuery = useGetWorkspaceRunTrace(
     { runId: selectedRunScopedQueryId },
-    { enabled: mainTraceEnabled, retry: false },
+    { enabled: mainTraceEnabled },
   );
   const memoryQuery = useGetWorkspaceRunMemory(
     { runId: selectedRunScopedQueryId },
-    { enabled: inspectorMemoryEnabled, retry: false },
+    { enabled: inspectorMemoryEnabled },
   );
   const opsQuery = useGetWorkspaceRunOps(
     { runId: selectedRunScopedQueryId },
-    { enabled: mainOpsEnabled, retry: false },
+    { enabled: mainOpsEnabled },
   );
 
   useEffect(() => {

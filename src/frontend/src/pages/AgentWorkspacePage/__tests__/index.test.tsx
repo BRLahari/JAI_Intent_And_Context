@@ -918,7 +918,7 @@ const expectLastSharedSessionQueryParams = (
       limit: 50,
       ...expectedParams,
     }),
-    { enabled: false, retry: false },
+    { enabled: false },
   );
 };
 
@@ -1862,7 +1862,7 @@ describe("AgentWorkspacePage", () => {
     await waitFor(() => {
       expect(mockUseGetWorkspaceRunMessages).toHaveBeenCalledWith(
         { runId: "run-persisted-b", limit: 50, order_by: "timestamp" },
-        { enabled: true, retry: false },
+        { enabled: true },
       );
     });
 
@@ -1887,7 +1887,7 @@ describe("AgentWorkspacePage", () => {
     await waitFor(() => {
       expect(mockUseGetWorkspaceRunMessages).toHaveBeenCalledWith(
         { runId: "run-persisted-b", limit: 50, order_by: "timestamp" },
-        { enabled: true, retry: false },
+        { enabled: true },
       );
     });
   });
@@ -2285,7 +2285,7 @@ describe("AgentWorkspacePage", () => {
         status: undefined,
         limit: 50,
       },
-      { enabled: false, retry: false },
+      { enabled: false },
     );
     expect(mockUsePostCreateSharedWorkspaceRun).toHaveBeenCalled();
     expect(mockUsePostCreateOwnerPrivateWorkspaceRun).not.toHaveBeenCalled();
@@ -4001,7 +4001,7 @@ describe("AgentWorkspacePage", () => {
       ).toHaveAttribute("aria-selected", "true");
       expect(mockUseGetWorkspaceRunGuardrails).toHaveBeenCalledWith(
         expect.objectContaining({ runId: "run-created-1" }),
-        expect.objectContaining({ enabled: true, retry: false }),
+        expect.objectContaining({ enabled: true }),
       );
     });
     expectMainConversationPrimary(mainPanel);
@@ -4429,7 +4429,7 @@ describe("AgentWorkspacePage", () => {
       ).toHaveAttribute("aria-selected", "true");
       expect(mockUseGetWorkspaceRunEvents).toHaveBeenCalledWith(
         { runId: "run-created-1", limit: 100 },
-        { enabled: true, retry: false },
+        { enabled: true },
       );
       expectWorkspaceQueryCall(mockUseGetWorkspaceRunTrace, {
         runId: "run-created-1",
@@ -5258,7 +5258,7 @@ describe("AgentWorkspacePage", () => {
       }
       expect(mockUseGetWorkspaceRunEvents).toHaveBeenCalledWith(
         { runId: "run-created-1", limit: 100 },
-        { enabled: false, retry: false },
+        { enabled: false },
       );
     });
 
@@ -5868,7 +5868,7 @@ describe("AgentWorkspacePage", () => {
         const expectedParams = { runId: "run-created-1" };
         expect(hook).toHaveBeenCalledWith(
           expect.objectContaining(expectedParams),
-          expect.objectContaining({ enabled: true, retry: false }),
+          expect.objectContaining({ enabled: true }),
         );
       },
     );
@@ -5948,7 +5948,7 @@ describe("AgentWorkspacePage", () => {
         expect.objectContaining({
           runId: "run-created-1",
         }),
-        expect.objectContaining({ enabled: true, retry: false }),
+        expect.objectContaining({ enabled: true }),
       );
     });
 
@@ -6047,7 +6047,7 @@ describe("AgentWorkspacePage", () => {
           expect.objectContaining({
             runId: "run-persisted-b",
           }),
-          expect.objectContaining({ enabled: true, retry: false }),
+          expect.objectContaining({ enabled: true }),
         );
         expect(
           within(inspectorPanel).getByRole("tab", { name: "Memory" }),
@@ -6148,7 +6148,7 @@ describe("AgentWorkspacePage", () => {
     await waitFor(() => {
       expect(mockUseGetWorkspaceRunDetail).toHaveBeenCalledWith(
         { runId: "run-child-1" },
-        { enabled: true, retry: false },
+        { enabled: true },
       );
     });
   });
@@ -6595,7 +6595,7 @@ describe("AgentWorkspacePage", () => {
       ).toHaveAttribute("aria-selected", "true");
       expect(mockUseGetWorkspaceRunTrace).toHaveBeenCalledWith(
         expect.objectContaining({ runId: "run-created-1" }),
-        expect.objectContaining({ enabled: true, retry: false }),
+        expect.objectContaining({ enabled: true }),
       );
     });
     expect(screen.queryByTestId("main-trace-panel")).not.toBeInTheDocument();
@@ -7545,7 +7545,7 @@ describe("AgentWorkspacePage", () => {
           status: ["RUNNING"],
           limit: 50,
         }),
-        { enabled: false, retry: false },
+        { enabled: false },
       );
     });
 
@@ -7572,7 +7572,7 @@ describe("AgentWorkspacePage", () => {
           status: ["RUNNING"],
           limit: 50,
         }),
-        { enabled: false, retry: false },
+        { enabled: false },
       );
     });
 
@@ -7601,7 +7601,7 @@ describe("AgentWorkspacePage", () => {
     await waitFor(() => {
       expect(mockUseGetSharedWorkspaceSessions).toHaveBeenCalledWith(
         expect.objectContaining({ cursor: "cursor-2" }),
-        { enabled: false, retry: false },
+        { enabled: false },
       );
     });
 
@@ -7619,7 +7619,7 @@ describe("AgentWorkspacePage", () => {
       expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
       expect(mockUseGetSharedWorkspaceSessions).toHaveBeenCalledWith(
         expect.objectContaining({ cursor: "cursor-2" }),
-        { enabled: false, retry: false },
+        { enabled: false },
       );
     });
     expect(
@@ -7698,7 +7698,7 @@ describe("AgentWorkspacePage", () => {
     await waitFor(() => {
       expect(mockUseGetSharedWorkspaceSessions).toHaveBeenCalledWith(
         expect.objectContaining({ q: "no matches", cursor: undefined }),
-        { enabled: false, retry: false },
+        { enabled: false },
       );
     });
   });
@@ -7737,7 +7737,7 @@ describe("AgentWorkspacePage", () => {
     await waitFor(() => {
       expect(mockUseGetSharedWorkspaceSessions).toHaveBeenCalledWith(
         expect.objectContaining({ status: ["FAILED"], cursor: undefined }),
-        { enabled: false, retry: false },
+        { enabled: false },
       );
     });
   });
@@ -7850,7 +7850,7 @@ describe("AgentWorkspacePage", () => {
     await waitFor(() => {
       expect(mockUseGetSharedWorkspaceSessions).toHaveBeenCalledWith(
         expect.objectContaining({ q: "fresh", cursor: undefined }),
-        { enabled: false, retry: false },
+        { enabled: false },
       );
     });
   });
@@ -7894,7 +7894,7 @@ describe("AgentWorkspacePage", () => {
     await waitFor(() => {
       expect(mockUseGetSharedWorkspaceSessions).toHaveBeenCalledWith(
         expect.objectContaining({ status: ["FAILED"], cursor: undefined }),
-        { enabled: false, retry: false },
+        { enabled: false },
       );
     });
   });
@@ -7949,7 +7949,7 @@ describe("AgentWorkspacePage", () => {
           limit: 50,
           cursor: undefined,
         }),
-        { enabled: false, retry: false },
+        { enabled: false },
       );
       expect(mockGetSharedWorkspaceSessions).toHaveBeenCalled();
     });
@@ -8059,7 +8059,7 @@ describe("AgentWorkspacePage", () => {
           limit: 50,
           cursor: undefined,
         }),
-        { enabled: false, retry: false },
+        { enabled: false },
       );
     });
 
@@ -8098,7 +8098,7 @@ describe("AgentWorkspacePage", () => {
           status: ["FAILED"],
           cursor: undefined,
         }),
-        { enabled: false, retry: false },
+        { enabled: false },
       );
     });
 
@@ -8140,7 +8140,7 @@ describe("AgentWorkspacePage", () => {
           status: undefined,
           cursor: undefined,
         }),
-        { enabled: false, retry: false },
+        { enabled: false },
       );
     });
   });
@@ -8206,7 +8206,7 @@ describe("AgentWorkspacePage", () => {
           status: ["FAILED"],
           cursor: undefined,
         }),
-        { enabled: false, retry: false },
+        { enabled: false },
       );
     });
   });
@@ -8256,7 +8256,7 @@ describe("AgentWorkspacePage", () => {
     await waitFor(() => {
       expect(mockUseGetSharedWorkspaceSessions).toHaveBeenCalledWith(
         expect.objectContaining({ sourceFlowId: "flow-2", cursor: undefined }),
-        { enabled: false, retry: false },
+        { enabled: false },
       );
     });
   });
@@ -8536,7 +8536,7 @@ describe("AgentWorkspacePage", () => {
     await waitFor(() => {
       expect(mockUseGetWorkspaceRunMessages).toHaveBeenCalledWith(
         { runId: "run-canonical-session", limit: 50, order_by: "timestamp" },
-        { enabled: true, retry: false },
+        { enabled: true },
       );
     });
     expect(mockConversationHookSelectedSessionIds).toContain(
@@ -8914,7 +8914,7 @@ describe("AgentWorkspacePage", () => {
     await waitFor(() => {
       expect(mockUseGetWorkspaceRunDetail).toHaveBeenCalledWith(
         { runId: "run-promoted-detail" },
-        { enabled: true, retry: false },
+        { enabled: true },
       );
     });
 
@@ -9894,11 +9894,11 @@ describe("AgentWorkspacePage", () => {
     await waitFor(() => {
       expect(mockUseGetWorkspaceRunDetail).toHaveBeenCalledWith(
         { runId: "run-persisted-1" },
-        { enabled: true, retry: false },
+        { enabled: true },
       );
       expect(mockUseGetWorkspaceRunMessages).toHaveBeenCalledWith(
         { runId: "run-persisted-1", limit: 50, order_by: "timestamp" },
-        { enabled: true, retry: false },
+        { enabled: true },
       );
     });
 

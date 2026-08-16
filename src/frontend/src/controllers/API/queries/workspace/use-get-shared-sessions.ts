@@ -4,6 +4,10 @@ import { api } from "../../api";
 import { getURL } from "../../helpers/constants";
 import { UseRequestProcessor } from "../../services/request-processor";
 import type { WorkspaceRunStatus } from "./use-post-create-run";
+import {
+  retryOnTransientNetworkError,
+  transientNetworkRetryDelay,
+} from "@/features/agent-workspace/utils/requestErrors";
 
 export interface WorkspaceSessionListItem {
   id: string;
@@ -55,6 +59,8 @@ export const useGetSharedWorkspaceSessions: useQueryFunctionType<
       {
         enabled: !!params.sourceFlowId && (options?.enabled ?? true),
         refetchOnWindowFocus: false,
+        retry: retryOnTransientNetworkError,
+        retryDelay: transientNetworkRetryDelay,
         ...options,
       },
     );

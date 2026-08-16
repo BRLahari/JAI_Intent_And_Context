@@ -153,7 +153,7 @@ const renderInspector = (
 const expectQueryEnabled = (mock: jest.Mock, enabled: boolean) =>
   expect(mock).toHaveBeenLastCalledWith(
     { runId: expect.anything() },
-    { enabled, retry: false },
+    { enabled },
   );
 
 describe("useWorkspaceInspectorData", () => {
@@ -219,15 +219,15 @@ describe("useWorkspaceInspectorData", () => {
 
     expect(mockUseGetWorkspaceRunGuardrails).toHaveBeenLastCalledWith(
       { runId: undefined },
-      { enabled: false, retry: false },
+      { enabled: false },
     );
     expect(mockUseGetWorkspaceRunEvidence).toHaveBeenLastCalledWith(
       { runId: undefined },
-      { enabled: false, retry: false },
+      { enabled: false },
     );
     expect(mockUseGetWorkspaceRunTrace).toHaveBeenLastCalledWith(
       { runId: undefined },
-      { enabled: false, retry: false },
+      { enabled: false },
     );
   });
 

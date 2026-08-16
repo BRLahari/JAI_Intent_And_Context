@@ -140,7 +140,7 @@ const renderTraceConsole = (
 const expectRunIdQueryEnabled = (mock: jest.Mock, enabled: boolean) =>
   expect(mock).toHaveBeenLastCalledWith(
     { runId: expect.anything() },
-    { enabled, retry: false },
+    { enabled },
   );
 
 describe("useWorkspaceTraceConsoleData", () => {
@@ -160,7 +160,7 @@ describe("useWorkspaceTraceConsoleData", () => {
 
     expect(mockUseGetWorkspaceRunEvents).toHaveBeenLastCalledWith(
       { runId: "run-1", limit: 100 },
-      { enabled: false, retry: false },
+      { enabled: false },
     );
     expectQueryEnabled(mockUseGetWorkspaceRunTrace, false);
     expectQueryEnabled(mockUseGetWorkspaceRunTraceSummary, false);
@@ -175,7 +175,7 @@ describe("useWorkspaceTraceConsoleData", () => {
     expectQueryEnabled(mockUseGetWorkspaceRunTraceSummary, true);
     expect(mockUseGetWorkspaceRunEvents).toHaveBeenLastCalledWith(
       { runId: "run-1", limit: 100 },
-      { enabled: false, retry: false },
+      { enabled: false },
     );
   });
 
@@ -186,7 +186,7 @@ describe("useWorkspaceTraceConsoleData", () => {
 
     expect(mockUseGetWorkspaceRunEvents).toHaveBeenLastCalledWith(
       { runId: "run-1", limit: 100 },
-      { enabled: true, retry: false },
+      { enabled: true },
     );
     expectQueryEnabled(mockUseGetWorkspaceRunTrace, true);
   });
@@ -223,19 +223,19 @@ describe("useWorkspaceTraceConsoleData", () => {
 
     expect(mockUseGetWorkspaceRunEvents).toHaveBeenLastCalledWith(
       { runId: undefined, limit: 100 },
-      { enabled: false, retry: false },
+      { enabled: false },
     );
     expect(mockUseGetWorkspaceRunTrace).toHaveBeenLastCalledWith(
       { runId: undefined },
-      { enabled: false, retry: false },
+      { enabled: false },
     );
     expect(mockUseGetWorkspaceRunGuardrails).toHaveBeenLastCalledWith(
       { runId: undefined },
-      { enabled: false, retry: false },
+      { enabled: false },
     );
     expect(mockUseGetWorkspaceRunOps).toHaveBeenLastCalledWith(
       { runId: undefined },
-      { enabled: false, retry: false },
+      { enabled: false },
     );
   });
 
@@ -291,7 +291,7 @@ describe("useWorkspaceTraceConsoleData", () => {
     expect(result.current.traceConsoleTab).toBe("raw");
     expect(mockUseGetWorkspaceRunTrace).toHaveBeenLastCalledWith(
       { runId: "run-1" },
-      { enabled: false, retry: false },
+      { enabled: false },
     );
   });
 });
