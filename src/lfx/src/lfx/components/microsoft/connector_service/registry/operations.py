@@ -231,9 +231,9 @@ OPERATION_SPECS: tuple[OperationSpec, ...] = (
         RiskLevel.WRITE_HIGH,
         OperationPhase.PHASE_1,
         ("Calendars.ReadWrite",),
-        "Create an Outlook calendar event.",
+        "Create an Outlook calendar event. Set time_zone alongside start and end, or the time is read as UTC.",
         requires_confirmation=True,
-        request_fields=("calendar_id", "subject", "start", "end", "attendees", "body", "location"),
+        request_fields=("calendar_id", "subject", "start", "end", "time_zone", "attendees", "body", "location"),
         response_fields=("event",),
     ),
     _spec(
@@ -245,7 +245,11 @@ OPERATION_SPECS: tuple[OperationSpec, ...] = (
         RiskLevel.WRITE_HIGH,
         OperationPhase.PHASE_1,
         ("Calendars.ReadWrite",),
-        "Update an Outlook calendar event.",
+        (
+            "Update an Outlook calendar event. changes accepts subject, start, end, time_zone, body, location, "
+            "attendees;"
+            "set time_zone whenever start or end is given, or the time is read as UTC."
+        ),
         requires_confirmation=True,
         request_fields=("calendar_id", "event_id", "changes"),
         response_fields=("event",),
@@ -488,9 +492,12 @@ OPERATION_SPECS: tuple[OperationSpec, ...] = (
         RiskLevel.READ,
         OperationPhase.PHASE_2,
         ("Files.Read.All",),
-        "Read an Excel table.",
+        (
+            "Read an Excel table's metadata (id, name, headers). Row values are not included; use excel.read_range for "
+            "cell data."
+        ),
         request_fields=("drive_id", "item_id", "table_id"),
-        response_fields=("table", "rows"),
+        response_fields=("table",),
     ),
     _spec(
         "excel.read_range",
@@ -568,7 +575,9 @@ OPERATION_SPECS: tuple[OperationSpec, ...] = (
         RiskLevel.READ,
         OperationPhase.PHASE_2,
         ("Tasks.Read",),
-        "List tasks in a Microsoft To Do list.",
+        "List tasks in a Microsoft To Do list. task_list_id is required; call todo.list_task_lists first. "
+        "status filters by one of notStarted, inProgress, completed, waitingOnOthers, deferred, "
+        "or notCompleted for everything unfinished.",
         request_fields=("task_list_id", "top", "status"),
         response_fields=("tasks",),
     ),
@@ -634,7 +643,7 @@ OPERATION_SPECS: tuple[OperationSpec, ...] = (
         RiskLevel.READ,
         OperationPhase.PHASE_2,
         ("Files.Read.All",),
-        "Search OneDrive files.",
+        "Search OneDrive files. Give folder_id to search inside one folder; omit it to search the whole drive.",
         request_fields=("query", "top", "folder_id"),
         response_fields=("files",),
     ),
@@ -833,7 +842,13 @@ OPERATION_SPECS: tuple[OperationSpec, ...] = (
         RiskLevel.READ,
         OperationPhase.PHASE_3,
         ("user_impersonation",),
-        "Query records from a Dataverse table.",
+        (
+            'Query records from a Dataverse table. `table` is the entity *set* name, which is plural: "accounts", '
+            '"contacts", "opportunities", "incidents", "leads", "tasks" -- not the singular logical name. `filter` and '
+            "`select` use Dataverse column names (for example `name`, `emailaddress1`, `createdon`), and string "
+            "values in"
+            "`filter` are single-quoted."
+        ),
         request_fields=("table", "select", "filter", "top"),
         response_fields=("records",),
     ),
@@ -846,7 +861,10 @@ OPERATION_SPECS: tuple[OperationSpec, ...] = (
         RiskLevel.READ,
         OperationPhase.PHASE_3,
         ("user_impersonation",),
-        "Read one Dataverse record by id.",
+        (
+            "Read one Dataverse record by id. `table` is the plural entity set name (see dataverse.query_table) and "
+            "`record_id` is the GUID returned by an earlier query."
+        ),
         request_fields=("table", "record_id", "select"),
         response_fields=("record",),
     ),
@@ -859,7 +877,11 @@ OPERATION_SPECS: tuple[OperationSpec, ...] = (
         RiskLevel.WRITE_HIGH,
         OperationPhase.PHASE_3,
         ("user_impersonation",),
-        "Create a Dataverse record.",
+        (
+            "Create a Dataverse record. `table` is the plural entity set name and `values` maps Dataverse "
+            "column names to"
+            "values. Omit a column entirely rather than sending null."
+        ),
         requires_confirmation=True,
         request_fields=("table", "values"),
         response_fields=("record",),
@@ -873,7 +895,10 @@ OPERATION_SPECS: tuple[OperationSpec, ...] = (
         RiskLevel.WRITE_HIGH,
         OperationPhase.PHASE_3,
         ("user_impersonation",),
-        "Update a Dataverse record.",
+        (
+            "Update a Dataverse record. Only the columns present in `values` change; omit a column rather than sending "
+            "null, which clears it. The record must already exist."
+        ),
         requires_confirmation=True,
         request_fields=("table", "record_id", "values"),
         response_fields=("record",),
@@ -915,7 +940,11 @@ OPERATION_SPECS: tuple[OperationSpec, ...] = (
         RiskLevel.READ,
         OperationPhase.PHASE_3,
         ("user_impersonation",),
-        "Read a Dynamics 365 account summary.",
+        (
+            "Read a Dynamics 365 account summary. `account_id` is the account GUID; find one with "
+            "dataverse.query_table"
+            'on the "accounts" table first.'
+        ),
         request_fields=("account_id", "include_opportunities", "include_cases"),
         response_fields=("account_summary",),
     ),
@@ -970,7 +999,11 @@ OPERATION_SPECS: tuple[OperationSpec, ...] = (
         RiskLevel.WRITE_HIGH,
         OperationPhase.PHASE_3,
         ("user_impersonation",),
-        "Add a Dynamics 365 activity.",
+        (
+            "Add a Dynamics 365 activity. `activity_type` is one of task, phonecall or appointment, and "
+            "`regarding_id` is"
+            "the GUID of the account the activity relates to."
+        ),
         requires_confirmation=True,
         request_fields=("regarding_id", "activity_type", "subject", "description"),
         response_fields=("activity",),
@@ -1200,7 +1233,10 @@ OPERATION_SPECS: tuple[OperationSpec, ...] = (
         RiskLevel.READ,
         OperationPhase.PHASE_3,
         ("Report.Read.All",),
-        "List Power BI reports in a workspace.",
+        (
+            "List Power BI reports in a workspace. Omit `workspace_id` to list reports in the signed-in user's own My "
+            "workspace."
+        ),
         request_fields=("workspace_id",),
         response_fields=("reports",),
     ),
@@ -1213,7 +1249,11 @@ OPERATION_SPECS: tuple[OperationSpec, ...] = (
         RiskLevel.READ,
         OperationPhase.PHASE_3,
         ("Dataset.Read.All",),
-        "List Power BI datasets in a workspace.",
+        (
+            "List Power BI datasets in a workspace. Omit `workspace_id` to list datasets in the signed-in "
+            "user's own My"
+            "workspace."
+        ),
         request_fields=("workspace_id",),
         response_fields=("datasets",),
     ),
@@ -1226,7 +1266,11 @@ OPERATION_SPECS: tuple[OperationSpec, ...] = (
         RiskLevel.READ,
         OperationPhase.PHASE_3,
         ("Dataset.Read.All",),
-        "Query a Power BI dataset.",
+        (
+            "Query a Power BI dataset. `query` is a DAX query string (for example `EVALUATE TOPN(10, Sales)`); "
+            "it is not"
+            "SQL. Omit `workspace_id` for a dataset in My workspace."
+        ),
         request_fields=("workspace_id", "dataset_id", "query"),
         response_fields=("results",),
     ),
@@ -1265,8 +1309,8 @@ OPERATION_SPECS: tuple[OperationSpec, ...] = (
         ApiFamily.FABRIC_REST,
         RiskLevel.READ,
         OperationPhase.PHASE_3,
-        ("Fabric.Read.All",),
-        "List Microsoft Fabric workspaces.",
+        ("Workspace.Read.All",),
+        "List Microsoft Fabric workspaces. `top` limits how many are returned.",
         request_fields=("top",),
         response_fields=("workspaces",),
     ),
@@ -1278,8 +1322,11 @@ OPERATION_SPECS: tuple[OperationSpec, ...] = (
         ApiFamily.FABRIC_REST,
         RiskLevel.READ,
         OperationPhase.PHASE_3,
-        ("Fabric.Read.All",),
-        "List Microsoft Fabric items.",
+        ("Item.Read.All",),
+        (
+            'List Microsoft Fabric items in a workspace. `type` filters by item type, for example "Lakehouse", '
+            '"Warehouse", "DataPipeline", "Notebook", "SemanticModel".'
+        ),
         request_fields=("workspace_id", "type"),
         response_fields=("items",),
     ),
@@ -1291,7 +1338,7 @@ OPERATION_SPECS: tuple[OperationSpec, ...] = (
         ApiFamily.FABRIC_REST,
         RiskLevel.READ,
         OperationPhase.PHASE_3,
-        ("Fabric.Read.All",),
+        ("Item.ReadWrite.All",),
         "Read a Microsoft Fabric item definition.",
         request_fields=("workspace_id", "item_id"),
         response_fields=("definition",),
@@ -1304,7 +1351,7 @@ OPERATION_SPECS: tuple[OperationSpec, ...] = (
         ApiFamily.FABRIC_REST,
         RiskLevel.WRITE_HIGH,
         OperationPhase.PHASE_3,
-        ("Fabric.ReadWrite.All",),
+        ("Item.Execute.All",),
         "Run a Microsoft Fabric data pipeline.",
         requires_confirmation=True,
         request_fields=("workspace_id", "pipeline_id", "parameters"),
@@ -1318,7 +1365,7 @@ OPERATION_SPECS: tuple[OperationSpec, ...] = (
         ApiFamily.FABRIC_REST,
         RiskLevel.READ,
         OperationPhase.PHASE_3,
-        ("Fabric.Read.All",),
+        ("Item.Read.All",),
         "Read Microsoft Fabric operation status.",
         request_fields=("operation_id",),
         response_fields=("status",),
@@ -1331,7 +1378,7 @@ OPERATION_SPECS: tuple[OperationSpec, ...] = (
         ApiFamily.FABRIC_REST,
         RiskLevel.READ,
         OperationPhase.PHASE_3,
-        ("Fabric.Read.All",),
+        ("Item.Read.All",),
         "Query a Microsoft Fabric warehouse.",
         request_fields=("workspace_id", "warehouse_id", "query"),
         response_fields=("results",),

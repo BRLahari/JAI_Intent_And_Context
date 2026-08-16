@@ -25,10 +25,19 @@ APPLICATION_OPERATIONS = [
     ("excel", ["excel.read_workbook"]),
     ("planner", ["planner.list_plans"]),
     ("powerpoint", ["powerpoint.search_presentations"]),
+    # The non-Graph applications have the same problem in a sharper form: workspace,
+    # dataset and Dataverse record identifiers are all GUIDs, and a Power BI workspace
+    # list is otherwise indistinguishable from its ids.
+    ("powerbi", ["powerbi.list_workspaces", "powerbi.list_reports"]),
+    ("fabric", ["fabric.list_workspaces", "fabric.list_items"]),
+    ("dataverse", ["dataverse.query_table", "dataverse.get_record"]),
+    ("dynamics", ["dynamics.get_account_summary"]),
 ]
 
 
-@pytest.mark.parametrize(("application", "operations"), APPLICATION_OPERATIONS, ids=[a for a, _ in APPLICATION_OPERATIONS])
+@pytest.mark.parametrize(
+    ("application", "operations"), APPLICATION_OPERATIONS, ids=[a for a, _ in APPLICATION_OPERATIONS]
+)
 def test_every_application_tells_the_model_not_to_surface_identifiers(application, operations):
     # One shared header, so a component added later inherits this without remembering to.
     description = microsoft_tool_description(operations)

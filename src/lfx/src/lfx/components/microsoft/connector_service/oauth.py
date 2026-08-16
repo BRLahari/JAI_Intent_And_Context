@@ -131,8 +131,15 @@ async def exchange_code_for_token(code: str, redirect_uri: str | None) -> Normal
     return normalize_token_response(token_response, require_refresh_token=True)
 
 
-async def refresh_access_token(connection_id: str) -> str:
-    """Refresh and return a short-lived access token for connector runtime callers."""
+async def refresh_access_token(connection_id: str, *, resource_scope: str | None = None) -> str:
+    """Refresh and return a short-lived access token for connector runtime callers.
+
+    ``resource_scope`` selects which Microsoft resource the token is minted for. Entra
+    binds an access token to exactly one resource, so Power BI, Fabric and Dataverse each
+    need their own audience; see ``_shared.resources``. Omitting it sends no ``scope`` on
+    the grant, which returns a token for the resource the connection was consented with
+    (Microsoft Graph) -- the behaviour every Graph operation already relies on.
+    """
     if not str(connection_id).strip():
         raise MicrosoftConnectorError(
             code=MicrosoftErrorCode.INVALID_INPUT,
@@ -176,6 +183,9 @@ async def refresh_access_token(connection_id: str) -> str:
             "client_secret": _secret_value(settings.client_secret),
             "grant_type": "refresh_token",
             "refresh_token": refresh_token,
+            # Omitted entirely when None, by _post_token_request's None filter, so the
+            # Graph grant keeps its existing shape rather than gaining a ".default".
+            "scope": resource_scope,
         },
         settings=settings,
     )

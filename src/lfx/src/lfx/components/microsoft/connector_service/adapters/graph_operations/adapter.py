@@ -6,7 +6,7 @@ import base64
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
-from urllib.parse import quote, quote_plus
+from urllib.parse import quote
 
 import httpx
 
@@ -167,9 +167,7 @@ class _JoinedTeamsOperation:
     """
 
     async def execute(self, context: GraphExecutionContext) -> dict[str, Any]:
-        response = await context.send(
-            context.operation, GraphRequest("GET", "/me/joinedTeams"), context.access_token
-        )
+        response = await context.send(context.operation, GraphRequest("GET", "/me/joinedTeams"), context.access_token)
         teams = _get_value_collection(_graph_response_body(response))
         limit = context.payload.get("top")
         try:
@@ -233,6 +231,42 @@ def _mail_message_get_request(payload: Mapping[str, Any]) -> GraphRequest:
         f"/me/messages/{_segment(payload.get('message_id'))}",
         _optional_params(payload, "select"),
     )
+
+
+def _odata_string(value: Any) -> str:
+    """Quote a value for an OData string comparison, escaping any interior quote."""
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def _mail_thread_request(payload: Mapping[str, Any]) -> GraphRequest:
+    """Read a conversation, which needs the collection endpoint rather than a single message.
+
+    This operation was wired to the single-message builder, so ``conversation_id`` -- the
+    field its whole purpose depends on -- was never read. Supplying only that id left
+    message_id unset and produced ``GET /me/messages/None``; supplying both returned exactly
+    one message wrapped as ``{"messages": [...]}``, indistinguishable from a genuine
+    one-message thread. "Summarise this thread" was answered from a single email, silently.
+
+    Graph exposes a conversation as a filter over the message collection, so that is what is
+    used. With only a message id there is nothing to filter on yet -- the conversation id has
+    to be read off the message first -- and saying so beats returning one message and calling
+    it a thread.
+    """
+    conversation_id = payload.get("conversation_id")
+    if conversation_id in (None, "") or not str(conversation_id).strip():
+        message = (
+            "conversation_id is required to read a thread. Call outlook.read_email for the "
+            "message first and use its conversationId."
+        )
+        raise MicrosoftAdapterError(
+            message, code=MicrosoftErrorCode.INVALID_INPUT, details={"operation": "outlook.read_email_thread"}
+        )
+    params: dict[str, Any] = {
+        "$filter": f"conversationId eq {_odata_string(str(conversation_id).strip())}",
+        "$orderby": "receivedDateTime",
+    }
+    params.update(_optional_params(payload, "top", "select"))
+    return GraphRequest("GET", "/me/messages", params)
 
 
 # Words a caller uses to mean "the default calendar" rather than to identify one. An agent
@@ -406,6 +440,24 @@ def _calendar_find_meeting_times_request(payload: Mapping[str, Any]) -> GraphReq
     return GraphRequest("POST", "/me/findMeetingTimes", body=body)
 
 
+def _meeting_time_suggestions_result(data: Any) -> dict[str, Any]:
+    """Unwrap a meetingTimeSuggestionsResult, keeping Graph's reason when there is nothing to suggest.
+
+    ``emptySuggestionsReason`` is the whole answer when no slot works -- "AttendeesUnavailable",
+    "OrganizerUnavailable" and so on. Dropping it left the caller unable to distinguish "no
+    common time" from "the call did not work", which is exactly the confusion the old
+    always-empty result created.
+    """
+    if not isinstance(data, Mapping):
+        return {"suggestions": []}
+    suggestions = data.get("meetingTimeSuggestions")
+    result: dict[str, Any] = {"suggestions": suggestions if isinstance(suggestions, list) else []}
+    reason = data.get("emptySuggestionsReason")
+    if reason:
+        result["empty_suggestions_reason"] = reason
+    return result
+
+
 def _event_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
     changes = payload.get("changes") if isinstance(payload.get("changes"), Mapping) else payload
     event: dict[str, Any] = {}
@@ -450,49 +502,73 @@ def _calendar_event_cancel_request(payload: Mapping[str, Any]) -> GraphRequest:
     return GraphRequest("POST", path, body={"comment": str(payload.get("comment", ""))})
 
 
-def _drive_files_list_request(payload: Mapping[str, Any]) -> GraphRequest:
+def _drive_root(payload: Mapping[str, Any]) -> str:
+    """Address the drive to work in: an explicit one, a site's default library, or the caller's own.
+
+    Three builders grew their own version of this and two of them were wrong in different
+    ways, so it is written once here. The site branch matters because ``sharepoint.read_file``
+    advertises ``site_id`` and never read it: with only a site id the request fell through to
+    ``/me/drive``, looking up a SharePoint item inside the caller's personal OneDrive. Item ids
+    are drive-scoped, so that is a 404 that names nothing.
+    """
     drive_id = payload.get("drive_id")
+    if drive_id:
+        return f"/drives/{_segment(drive_id)}"
+    site_id = payload.get("site_id")
+    if site_id:
+        return f"/sites/{_segment(site_id)}/drive"
+    return "/me/drive"
+
+
+def _drive_files_list_request(payload: Mapping[str, Any]) -> GraphRequest:
+    """List a folder's children, honouring folder_id whether or not a drive id came with it.
+
+    The folder branch previously required ``drive_id`` as well -- ``if drive_id and
+    folder_id`` -- so listing a folder in your own OneDrive silently listed the drive root
+    instead. It returned 200 and a plausible list of the wrong folder, which is the same
+    silent-wrong-answer shape as the calendar date range.
+    """
     folder_id = payload.get("folder_id")
-    if drive_id and folder_id:
-        path = f"/drives/{_segment(drive_id)}/items/{_segment(folder_id)}/children"
-    else:
-        path = "/me/drive/root/children"
+    root = _drive_root(payload)
+    path = f"{root}/items/{_segment(folder_id)}/children" if folder_id else f"{root}/root/children"
     return GraphRequest("GET", path, _optional_params(payload, "top"))
 
 
 def _drive_file_metadata_request(payload: Mapping[str, Any]) -> GraphRequest:
-    drive_id = payload.get("drive_id")
     item_id = payload.get("item_id") or payload.get("file_id")
-    path = (
-        f"/drives/{_segment(drive_id)}/items/{_segment(item_id)}"
-        if drive_id
-        else f"/me/drive/items/{_segment(item_id)}"
-    )
-    return GraphRequest("GET", path)
+    return GraphRequest("GET", f"{_drive_root(payload)}/items/{_segment(item_id)}")
 
 
 def _drive_file_content_request(payload: Mapping[str, Any]) -> GraphRequest:
-    drive_id = payload.get("drive_id")
     item_id = payload.get("item_id") or payload.get("file_id")
-    path = (
-        f"/drives/{_segment(drive_id)}/items/{_segment(item_id)}/content"
-        if drive_id
-        else f"/me/drive/items/{_segment(item_id)}/content"
-    )
-    return GraphRequest("GET", path)
+    return GraphRequest("GET", f"{_drive_root(payload)}/items/{_segment(item_id)}/content")
+
+
+def _drive_search_term(value: Any) -> str:
+    """Encode a search term for an OData path segment.
+
+    The term is interpolated into ``search(q='...')``, which is part of the *path*. It was
+    encoded with ``quote_plus``, the form-encoding function, which renders a space as ``+``
+    -- and ``+`` is only decoded back to a space in a query string, never in a path. A
+    two-word search, which is what an agent sends by default, therefore reached Graph as the
+    literal token ``quarterly+report`` and matched nothing. The SharePoint sibling builder
+    already used percent-encoding for the same interpolation.
+    """
+    return quote(str(value or ""), safe="")
 
 
 def _drive_search_request(payload: Mapping[str, Any]) -> GraphRequest:
-    drive_id = payload.get("drive_id")
+    """Search a drive, scoping to a folder whenever one is given.
+
+    The folder branch previously also required ``drive_id`` -- which this operation does not
+    even advertise -- so a folder-scoped search was unreachable through the published
+    contract and silently widened to the whole drive.
+    """
     folder_id = payload.get("folder_id")
-    query = quote_plus(str(payload.get("query", "")))
-    if drive_id and folder_id:
-        path = f"/drives/{_segment(drive_id)}/items/{_segment(folder_id)}/search(q='{query}')"
-    elif drive_id:
-        path = f"/drives/{_segment(drive_id)}/root/search(q='{query}')"
-    else:
-        path = f"/me/drive/root/search(q='{query}')"
-    return GraphRequest("GET", path, _optional_params(payload, "top"))
+    query = _drive_search_term(payload.get("query"))
+    root = _drive_root(payload)
+    scope = f"items/{_segment(folder_id)}" if folder_id else "root"
+    return GraphRequest("GET", f"{root}/{scope}/search(q='{query}')", _optional_params(payload, "top"))
 
 
 def _drive_upload_session_request(payload: Mapping[str, Any]) -> GraphRequest:
@@ -539,10 +615,11 @@ def _drive_create_folder_request(payload: Mapping[str, Any]) -> GraphRequest:
 
 
 def _drive_delete_request(payload: Mapping[str, Any]) -> GraphRequest:
-    drive_id = payload.get("drive_id")
+    # The last drive builder without a fallback: with no drive_id this produced
+    # "/drives/None/items/{id}" and an opaque 400 -- on a destructive operation the user had
+    # already approved through the confirmation handshake, which is the worst place to fail.
     item_id = payload.get("item_id") or payload.get("file_id")
-    path = f"/drives/{_segment(drive_id)}/items/{_segment(item_id)}"
-    return GraphRequest("DELETE", path, body={})
+    return GraphRequest("DELETE", f"{_drive_root(payload)}/items/{_segment(item_id)}", body={})
 
 
 _POWERPOINT_EXTENSIONS = (".pptx", ".ppt")
@@ -560,19 +637,24 @@ def _presentation_content_path(payload: Mapping[str, Any]) -> str:
     return f"{_presentation_item_path(payload)}/content"
 
 
+def _positive_limit(value: Any) -> int:
+    """A caller's row limit as a positive int, or 0 meaning "no limit"."""
+    try:
+        limit = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return max(0, limit)
+
+
 def _presentation_search_request(payload: Mapping[str, Any]) -> GraphRequest:
-    query = quote_plus(str(payload.get("query", "")))
-    drive_id = payload.get("drive_id")
+    # Deliberately no $top: the .pptx filter runs on the response, so letting Graph truncate
+    # first would discard presentations before they were ever considered. The caller's limit
+    # is applied after filtering instead.
+    query = _drive_search_term(payload.get("query"))
     folder_id = payload.get("folder_id")
-    if drive_id and folder_id:
-        path = f"/drives/{_segment(drive_id)}/items/{_segment(folder_id)}/search(q='{query}')"
-    elif drive_id:
-        path = f"/drives/{_segment(drive_id)}/root/search(q='{query}')"
-    elif folder_id:
-        path = f"/me/drive/items/{_segment(folder_id)}/search(q='{query}')"
-    else:
-        path = f"/me/drive/root/search(q='{query}')"
-    return GraphRequest("GET", path, _optional_params(payload, "top"))
+    root = _drive_root(payload)
+    scope = f"items/{_segment(folder_id)}" if folder_id else "root"
+    return GraphRequest("GET", f"{root}/{scope}/search(q='{query}')")
 
 
 def _presentation_upload_session_request(payload: Mapping[str, Any]) -> GraphRequest:
@@ -700,10 +782,25 @@ def _drive_item_metadata(data: Any) -> dict[str, Any]:
     }
 
 
+# Graph's /sites is a search endpoint wearing a collection's clothes: with no `search` term
+# it returns an empty list rather than every site. So "list the sites" answered "there are
+# none" -- a silent wrong answer, not an error, and one an agent reports with confidence.
+# `*` is the documented way to match them all.
+_SHAREPOINT_ALL_SITES = "*"
+
+
 def _sharepoint_sites_list_request(payload: Mapping[str, Any]) -> GraphRequest:
+    """List sites, defaulting to all of them rather than none.
+
+    The operation is named list_sites and advertises `query` as optional, so omitting it
+    plainly means "all sites". Sending no search term satisfied Graph and returned nothing,
+    which is the worst kind of failure: the caller cannot tell an empty tenant from an
+    unasked question.
+    """
     params = _optional_params(payload, "top")
-    if payload.get("query") not in (None, ""):
-        params["search"] = payload["query"]
+    query = payload.get("query")
+    term = str(query).strip() if query is not None else ""
+    params["search"] = term or _SHAREPOINT_ALL_SITES
     return GraphRequest("GET", "/sites", params)
 
 
@@ -807,17 +904,47 @@ def _planner_tasks_list_request(payload: Mapping[str, Any]) -> GraphRequest:
     return GraphRequest("GET", path, _optional_params(payload, "top"))
 
 
+# plannerTask properties a caller may set, in both the snake_case this connector uses and the
+# camelCase Graph documents. Only four were mapped, so `percentComplete` -- the only way to mark
+# a Planner task done, and the most common update anyone makes -- was dropped on the floor and
+# the PATCH reported success having changed nothing.
+_PLANNER_TASK_FIELDS = {
+    "plan_id": "planId",
+    "planid": "planId",
+    "bucket_id": "bucketId",
+    "bucketid": "bucketId",
+    "title": "title",
+    "due_date": "dueDateTime",
+    "duedate": "dueDateTime",
+    "duedatetime": "dueDateTime",
+    "start_date": "startDateTime",
+    "startdatetime": "startDateTime",
+    "percent_complete": "percentComplete",
+    "percentcomplete": "percentComplete",
+    "priority": "priority",
+    "assignments": "assignments",
+    "applied_categories": "appliedCategories",
+    "appliedcategories": "appliedCategories",
+    "order_hint": "orderHint",
+    "orderhint": "orderHint",
+}
+
+
 def _planner_task_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
-    changes = payload.get("changes") if isinstance(payload.get("changes"), Mapping) else payload
+    """Build a plannerTask PATCH body from the caller's changes.
+
+    ``changes`` is advertised as a free-form object with no key list, so a caller reasonably
+    sends Graph's own spelling. Accepting both spellings is what makes the field usable; the
+    previous four-key snake_case-only mapping meant ``{"percentComplete": 100}`` produced an
+    empty body and a no-op PATCH that reported success.
+    """
+    raw_changes = payload.get("changes")
+    changes = raw_changes if isinstance(raw_changes, Mapping) else payload
     body: dict[str, Any] = {}
-    for source, target in (
-        ("plan_id", "planId"),
-        ("bucket_id", "bucketId"),
-        ("title", "title"),
-        ("due_date", "dueDateTime"),
-    ):
-        if changes.get(source) not in (None, ""):
-            body[target] = changes[source]
+    for key, value in changes.items():
+        target = _PLANNER_TASK_FIELDS.get(str(key).replace("-", "_").casefold())
+        if target and value not in (None, ""):
+            body[target] = value
     return body
 
 
@@ -827,7 +954,62 @@ def _planner_assign_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _workbook_item_path(payload: Mapping[str, Any]) -> str:
-    return f"/drives/{_segment(payload.get('drive_id'))}/items/{_segment(payload.get('item_id'))}/workbook"
+    """Address a workbook, defaulting to the caller's own drive.
+
+    Every Excel operation routes through here, and the path was built unconditionally as
+    ``/drives/{drive_id}/items/...``. A caller who has only an item id -- which is what
+    ``onedrive.search_files`` hands back, and therefore all an agent normally holds --
+    produced ``/drives//items/...`` and Graph rejected the lot with 400 invalidRequest. So
+    all seven Excel operations failed for the ordinary case of "read my spreadsheet".
+
+    The drive builders already fall back to ``/me/drive`` for exactly this reason; Excel
+    simply never did.
+    """
+    drive_id = payload.get("drive_id")
+    root = f"/drives/{_segment(drive_id)}" if drive_id else "/me/drive"
+    return f"{root}/items/{_segment(payload.get('item_id'))}/workbook"
+
+
+def _wants(value: Any) -> bool:
+    """Whether a caller asked for an optional extra, tolerating the string forms a model sends."""
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().casefold() in {"true", "yes", "1"}
+
+
+@dataclass(frozen=True)
+class _AnalyzeWorkbookOperation:
+    """Summarise a workbook, fetching tables when the caller asks for them.
+
+    ``include_tables`` and ``include_ranges`` were advertised and read by nothing -- a
+    repo-wide grep found them only in the registry line that declared them. An agent asked to
+    "analyse this workbook including its tables" set the flag, received a worksheet list with
+    no tables and no error, and concluded the workbook had none.
+
+    Tables need a second Graph call, so they are fetched only when asked for. A failure there
+    is reported in the payload rather than raised: the worksheet list is still a useful answer,
+    and losing it because an optional extra failed would be a worse trade.
+    """
+
+    async def execute(self, context: GraphExecutionContext) -> dict[str, Any]:
+        payload = context.payload
+        base = _workbook_item_path(payload)
+        response = await context.send(
+            context.operation, GraphRequest("GET", f"{base}/worksheets"), context.access_token
+        )
+        analysis: dict[str, Any] = {"worksheets": _get_value_collection(_graph_response_body(response))}
+
+        if _wants(payload.get("include_tables")):
+            try:
+                tables = await context.send(
+                    context.operation, GraphRequest("GET", f"{base}/tables"), context.access_token
+                )
+            except Exception as exc:  # noqa: BLE001 - see docstring: the worksheets are still worth returning
+                analysis["tables_error"] = str(exc)[:200]
+            else:
+                analysis["tables"] = _get_value_collection(_graph_response_body(tables))
+
+        return {"analysis": analysis}
 
 
 def _excel_worksheet_path(payload: Mapping[str, Any]) -> str:
@@ -855,15 +1037,92 @@ def _excel_update_range_request(payload: Mapping[str, Any]) -> GraphRequest:
     return GraphRequest("PATCH", _excel_range_path(payload), body=body)
 
 
+# Words a caller uses to mean "the usual list" instead of naming one. Graph has no
+# such route -- /me/todo/lists/default is a 400 -- and a real To Do list id is a long
+# opaque string, never one of these. An agent reaches for them even after listing the
+# lists, so they must be caught rather than concatenated into a path.
+_TODO_PLACEHOLDER_LIST_IDS = frozenset(
+    {"default", "defaultlist", "default list", "primary", "tasks", "my tasks", "todo", "to do", "to-do", "inbox"}
+)
+
+
+def _todo_list_segment(payload: Mapping[str, Any], operation: str) -> str:
+    """Resolve the To Do list to act on, refusing clearly rather than building a broken path.
+
+    Every To Do operation except listing the lists themselves is scoped to one list, and
+    Graph offers no default-list endpoint -- there is no ``/me/todo/tasks``, and no
+    ``/me/todo/lists/default``. Both an absent id and a placeholder one therefore produced
+    a bare 400 invalidRequest naming nothing.
+
+    Unlike a calendar, this cannot be resolved to a sensible default: the id has to come
+    from ``todo.list_task_lists``. So the remedy is stated instead, and stated the same way
+    for both mistakes, because from the caller's side they are the same mistake -- not
+    having supplied a usable list id.
+    """
+    raw = payload.get("task_list_id") or payload.get("list_id")
+    list_id = "" if raw is None else str(raw).strip()
+    if not list_id or list_id.casefold() in _TODO_PLACEHOLDER_LIST_IDS:
+        message = (
+            f"task_list_id must be an id returned by todo.list_task_lists, not {list_id!r}. "
+            "Call todo.list_task_lists first and use the `id` of the list you want."
+            if list_id
+            else "task_list_id is required. Call todo.list_task_lists first and use the id of the list you want."
+        )
+        raise MicrosoftAdapterError(message, code=MicrosoftErrorCode.INVALID_INPUT, details={"operation": operation})
+    return _segment(list_id)
+
+
+# Graph's todoTask.status is a closed enum. Anything else in a $filter is a 400.
+_TODO_STATUS_VALUES = ("notStarted", "inProgress", "completed", "waitingOnOthers", "deferred")
+_TODO_STATUS_BY_FOLD = {value.casefold(): value for value in _TODO_STATUS_VALUES}
+
+# "everything still outstanding" is the obvious thing to ask a to-do list for, and the enum
+# cannot say it with `eq` -- so an agent reaches for a value like "notCompleted" that reads
+# right and does not exist. These spellings map to `ne 'completed'`, which is what was meant.
+_TODO_OUTSTANDING_ALIASES = frozenset(
+    {"notcompleted", "not_completed", "not completed", "incomplete", "uncompleted", "open", "active", "pending"}
+)
+
+
+def _todo_task_path(payload: Mapping[str, Any], operation: str) -> str:
+    """Path to one task inside a To Do list, for the three task-level writes."""
+    return f"/me/todo/lists/{_todo_list_segment(payload, operation)}/tasks/{_segment(payload.get('task_id'))}"
+
+
+def _todo_status_filter(payload: Mapping[str, Any]) -> str | None:
+    """Translate a requested status into a Graph $filter, or refuse with the valid values.
+
+    The field was passed straight through and quoted, so `status: "notCompleted"` became
+    `status eq 'notCompleted'` and Graph answered a bare 400 naming nothing. The operation
+    advertises `status` without saying what it accepts, so there was no way to get it right
+    except by knowing Graph's enum already.
+    """
+    raw = payload.get("status")
+    if raw in (None, "") or not str(raw).strip():
+        return None
+
+    requested = str(raw).strip()
+    folded = requested.casefold()
+    if folded in _TODO_OUTSTANDING_ALIASES:
+        return "status ne 'completed'"
+    canonical = _TODO_STATUS_BY_FOLD.get(folded)
+    if canonical is None:
+        message = (
+            f"status must be one of {', '.join(_TODO_STATUS_VALUES)} "
+            f"(or 'notCompleted' for everything unfinished); got {requested!r}."
+        )
+        raise MicrosoftAdapterError(
+            message, code=MicrosoftErrorCode.INVALID_INPUT, details={"operation": "todo.list_tasks"}
+        )
+    return f"status eq '{canonical}'"
+
+
 def _todo_tasks_list_request(payload: Mapping[str, Any]) -> GraphRequest:
     params = _optional_params(payload, "top")
-    if payload.get("status") not in (None, ""):
-        params["$filter"] = f"status eq '{quote(str(payload.get('status')), safe='')}'"
-    return GraphRequest(
-        "GET",
-        f"/me/todo/lists/{_segment(payload.get('list_id') or payload.get('task_list_id'))}/tasks",
-        params,
-    )
+    status_filter = _todo_status_filter(payload)
+    if status_filter:
+        params["$filter"] = status_filter
+    return GraphRequest("GET", f"/me/todo/lists/{_todo_list_segment(payload, 'todo.list_tasks')}/tasks", params)
 
 
 def _todo_task_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -882,10 +1141,7 @@ def _todo_task_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
 _GRAPH_OPERATIONS: Mapping[str, SimpleGraphOperation] = {
     "outlook.search_emails": SimpleGraphOperation(_mail_messages_list_request, _collection_result("messages")),
     "outlook.read_email": SimpleGraphOperation(_mail_message_get_request, _object_result("message")),
-    "outlook.read_email_thread": SimpleGraphOperation(
-        _mail_message_get_request,
-        lambda data: {"messages": [dict(data)] if isinstance(data, Mapping) else []},
-    ),
+    "outlook.read_email_thread": SimpleGraphOperation(_mail_thread_request, _collection_result("messages")),
     "outlook.create_draft": SimpleGraphOperation(
         _create_draft_request,
         lambda data: {
@@ -910,8 +1166,13 @@ _GRAPH_OPERATIONS: Mapping[str, SimpleGraphOperation] = {
     "calendar.list_events": SimpleGraphOperation(_calendar_events_list_request, _collection_result("events")),
     "calendar.get_event": SimpleGraphOperation(_calendar_event_get_request, _object_result("event")),
     "calendar.find_free_busy": SimpleGraphOperation(_calendar_get_schedule_request, _collection_result("availability")),
+    # findMeetingTimes does not answer with an OData collection: it returns a
+    # meetingTimeSuggestionsResult, {"meetingTimeSuggestions": [...], "emptySuggestionsReason":
+    # "..."} with no "value" key. Reading it as a collection therefore yielded [] for every
+    # response, so the operation always reported "no available times" no matter what Graph
+    # found -- and mock mode fabricates a populated list, so nothing local ever showed it.
     "calendar.suggest_meeting_times": SimpleGraphOperation(
-        _calendar_find_meeting_times_request, _collection_result("suggestions")
+        _calendar_find_meeting_times_request, _meeting_time_suggestions_result
     ),
     "calendar.create_event": SimpleGraphOperation(_calendar_event_create_request, _object_result("event")),
     "calendar.update_event": SimpleGraphOperation(_calendar_event_update_request, _object_result("event")),
@@ -968,7 +1229,7 @@ _GRAPH_OPERATIONS: Mapping[str, SimpleGraphOperation] = {
     "todo.create_task": SimpleGraphOperation(
         lambda payload: GraphRequest(
             "POST",
-            f"/me/todo/lists/{_segment(payload.get('task_list_id'))}/tasks",
+            f"/me/todo/lists/{_todo_list_segment(payload, 'todo.create_task')}/tasks",
             body=_todo_task_payload(payload),
         ),
         _object_result("task"),
@@ -976,7 +1237,7 @@ _GRAPH_OPERATIONS: Mapping[str, SimpleGraphOperation] = {
     "todo.update_task": SimpleGraphOperation(
         lambda payload: GraphRequest(
             "PATCH",
-            f"/me/todo/lists/{_segment(payload.get('task_list_id'))}/tasks/{_segment(payload.get('task_id'))}",
+            _todo_task_path(payload, "todo.update_task"),
             body=_todo_task_payload(payload),
         ),
         _object_result("task"),
@@ -984,7 +1245,7 @@ _GRAPH_OPERATIONS: Mapping[str, SimpleGraphOperation] = {
     "todo.complete_task": SimpleGraphOperation(
         lambda payload: GraphRequest(
             "PATCH",
-            f"/me/todo/lists/{_segment(payload.get('task_list_id'))}/tasks/{_segment(payload.get('task_id'))}",
+            _todo_task_path(payload, "todo.complete_task"),
             body={"status": "completed"},
         ),
         _object_result("task"),
@@ -992,7 +1253,7 @@ _GRAPH_OPERATIONS: Mapping[str, SimpleGraphOperation] = {
     "todo.remove_task": SimpleGraphOperation(
         lambda payload: GraphRequest(
             "DELETE",
-            f"/me/todo/lists/{_segment(payload.get('task_list_id'))}/tasks/{_segment(payload.get('task_id'))}",
+            _todo_task_path(payload, "todo.remove_task"),
             body={},
         ),
         lambda _data: {"removed": True},
@@ -1022,14 +1283,17 @@ _GRAPH_OPERATIONS: Mapping[str, SimpleGraphOperation] = {
         },
     ),
     "excel.update_range": SimpleGraphOperation(_excel_update_range_request, _object_result("updated_range")),
-    "excel.analyze_workbook": SimpleGraphOperation(
-        lambda payload: GraphRequest("GET", f"{_workbook_item_path(payload)}/worksheets"),
-        lambda data: {"analysis": {"worksheets": _get_value_collection(data)}},
-    ),
+    "excel.analyze_workbook": _AnalyzeWorkbookOperation(),
+    # No operation anywhere in the registry returns a Microsoft 365 group id, so an agent
+    # following the "an _id must come from an earlier call" rule had nowhere to get one and
+    # the operation was unreachable; absent, it built /groups/None/planner/plans. Graph's
+    # /me/planner/plans is what "list my plans" means, so that is the default now.
     "planner.list_plans": SimpleGraphOperation(
         lambda payload: GraphRequest(
             "GET",
-            f"/groups/{_segment(payload.get('group_id'))}/planner/plans",
+            f"/groups/{_segment(payload.get('group_id'))}/planner/plans"
+            if payload.get("group_id")
+            else "/me/planner/plans",
             _optional_params(payload, "top"),
         ),
         _collection_result("plans"),
@@ -1160,6 +1424,10 @@ class MicrosoftGraphAdapter(BaseMicrosoftAdapter):
         access_token: str,
     ) -> dict[str, Any]:
         if operation == "powerpoint.search_presentations":
+            # `top` used to go to Graph as $top while the .pptx filter ran here, so Graph
+            # truncated the mixed-type result set *before* presentations were selected: a
+            # search with top=5 on a drive whose five best matches are .docx returned an
+            # empty list and no error. The limit belongs after the filter.
             response = await self._send(operation, _presentation_search_request(payload), access_token)
             extensions = tuple(str(item).lower() for item in payload.get("file_types") or _POWERPOINT_EXTENSIONS)
             presentations = [
@@ -1167,7 +1435,7 @@ class MicrosoftGraphAdapter(BaseMicrosoftAdapter):
                 for item in _get_value_collection(response.json())
                 if _is_powerpoint_item(item, extensions)
             ]
-            return {"presentations": presentations}
+            return {"presentations": presentations[: _positive_limit(payload.get("top")) or None]}
         if operation == "powerpoint.get_presentation_metadata":
             response = await self._send(operation, GraphRequest("GET", _presentation_item_path(payload)), access_token)
             return {"presentation": _presentation_metadata(response.json())}

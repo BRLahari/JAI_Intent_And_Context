@@ -14,6 +14,7 @@ from lfx.components.microsoft.connector_service.adapters.base import (
     BaseMicrosoftAdapter,
     MicrosoftAdapterError,
     RateLimitError,
+    require_field,
 )
 from lfx.components.microsoft.connector_service.settings import MicrosoftConnectorSettings
 
@@ -22,6 +23,8 @@ if TYPE_CHECKING:
     from lfx.components.microsoft.connector_service.registry.operation_spec import OperationSpec
 
 
+WORKSPACE_HINT = "Call fabric.list_workspaces to get one."
+ITEM_HINT = "Call fabric.list_items to get one."
 _FABRIC_BASE_URL = "https://api.fabric.microsoft.com/v1"
 _HTTP_TOO_MANY_REQUESTS = 429
 _REQUEST_ID_HEADERS = ("request-id", "client-request-id", "x-ms-request-id", "x-ms-correlation-id")
@@ -45,6 +48,11 @@ _FabricResultBuilder = Callable[[httpx.Response], dict[str, Any]]
 class _FabricOperation:
     build_request: _FabricRequestBuilder
     build_result: _FabricResultBuilder
+    # Names the result collection that an advertised ``top`` should truncate. Fabric
+    # cannot page by row count server-side, so honouring the field at all means doing it
+    # here -- and advertising a field that nothing reads is how a limit gets silently
+    # ignored.
+    limit_field: str | None = None
 
 
 def _segment(value: Any) -> str:
@@ -113,11 +121,8 @@ def _operation_id(response: httpx.Response) -> str | None:
 
 
 def _items_list_request(payload: Mapping[str, Any]) -> _FabricRequest:
-    return _FabricRequest(
-        "GET",
-        f"/workspaces/{_segment(payload.get('workspace_id'))}/items",
-        _optional_params(payload, "type"),
-    )
+    workspace = require_field(payload, "workspace_id", "fabric.list_items", hint=WORKSPACE_HINT)
+    return _FabricRequest("GET", f"/workspaces/{_segment(workspace)}/items", _optional_params(payload, "type"))
 
 
 def _items_create_request(payload: Mapping[str, Any]) -> _FabricRequest:
@@ -127,10 +132,9 @@ def _items_create_request(payload: Mapping[str, Any]) -> _FabricRequest:
 
 
 def _item_definition_request(payload: Mapping[str, Any]) -> _FabricRequest:
-    return _FabricRequest(
-        "POST",
-        f"/workspaces/{_segment(payload.get('workspace_id'))}/items/{_segment(payload.get('item_id'))}/getDefinition",
-    )
+    workspace = require_field(payload, "workspace_id", "fabric.get_item_definition", hint=WORKSPACE_HINT)
+    item = require_field(payload, "item_id", "fabric.get_item_definition", hint=ITEM_HINT)
+    return _FabricRequest("POST", f"/workspaces/{_segment(workspace)}/items/{_segment(item)}/getDefinition")
 
 
 def _sanitize_definition(value: Any) -> Any:
@@ -154,9 +158,11 @@ def _definition_result(response: httpx.Response) -> dict[str, Any]:
 
 def _warehouse_query_request(payload: Mapping[str, Any]) -> _FabricRequest:
     # SQL text is confined to this fixed Warehouse query endpoint and is not copied into adapter errors.
+    workspace = require_field(payload, "workspace_id", "fabric.query_warehouse", hint=WORKSPACE_HINT)
+    warehouse = require_field(payload, "warehouse_id", "fabric.query_warehouse", hint=ITEM_HINT)
     return _FabricRequest(
         "POST",
-        f"/workspaces/{_segment(payload.get('workspace_id'))}/warehouses/{_segment(payload.get('warehouse_id'))}/query",
+        f"/workspaces/{_segment(workspace)}/warehouses/{_segment(warehouse)}/query",
         json={"query": str(payload.get("query") or "")},
     )
 
@@ -173,15 +179,20 @@ def _items_delete_request(payload: Mapping[str, Any]) -> _FabricRequest:
 
 
 def _operation_status_request(payload: Mapping[str, Any]) -> _FabricRequest:
-    return _FabricRequest("GET", f"/operations/{_segment(payload.get('operation_id'))}")
+    operation_id = require_field(
+        payload, "operation_id", "fabric.get_operation_status", hint="It is returned by fabric.run_pipeline."
+    )
+    return _FabricRequest("GET", f"/operations/{_segment(operation_id)}")
 
 
 def _pipeline_run_request(payload: Mapping[str, Any]) -> _FabricRequest:
     parameters = payload.get("parameters")
     body = {"executionData": {"parameters": parameters}} if isinstance(parameters, Mapping) else {}
+    workspace = require_field(payload, "workspace_id", "fabric.run_pipeline", hint=WORKSPACE_HINT)
+    pipeline = require_field(payload, "pipeline_id", "fabric.run_pipeline", hint=ITEM_HINT)
     return _FabricRequest(
         "POST",
-        f"/workspaces/{_segment(payload.get('workspace_id'))}/items/{_segment(payload.get('pipeline_id'))}/jobs/instances",
+        f"/workspaces/{_segment(workspace)}/items/{_segment(pipeline)}/jobs/instances",
         params={"jobType": "Pipeline"},
         json=body,
     )
@@ -201,13 +212,39 @@ def _pipeline_run_result(response: httpx.Response) -> dict[str, Any]:
     }
 
 
+def _positive_limit(value: Any) -> int | None:
+    """Interpret an advertised ``top`` as a row limit, ignoring values that are not one."""
+    try:
+        limit = int(value)
+    except (TypeError, ValueError):
+        return None
+    return limit if limit > 0 else None
+
+
+def _apply_limit(result: dict[str, Any], limit_field: str | None, top: Any) -> dict[str, Any]:
+    """Truncate ``limit_field`` to ``top`` rows when both are present."""
+    limit = _positive_limit(top)
+    if limit_field is None or limit is None:
+        return result
+    rows = result.get(limit_field)
+    if isinstance(rows, list):
+        result[limit_field] = rows[:limit]
+    return result
+
+
 def _workspaces_list_request(payload: Mapping[str, Any]) -> _FabricRequest:
+    # Fabric's list endpoints page with a continuationToken and reject OData "$top", so
+    # the advertised limit cannot be pushed down. It was previously discarded outright
+    # (``del payload``), which meant "show me 5 workspaces" listed all of them; it is now
+    # applied to the response instead. Same shape as teams.list_teams.
     del payload
     return _FabricRequest("GET", "/workspaces")
 
 
 _FABRIC_OPERATIONS: Mapping[str, _FabricOperation] = {
-    "fabric.list_workspaces": _FabricOperation(_workspaces_list_request, _collection_result("workspaces")),
+    "fabric.list_workspaces": _FabricOperation(
+        _workspaces_list_request, _collection_result("workspaces"), limit_field="workspaces"
+    ),
     "fabric.list_items": _FabricOperation(_items_list_request, _collection_result("items")),
     "fabric.get_item_definition": _FabricOperation(_item_definition_request, _definition_result),
     "fabric.get_operation_status": _FabricOperation(_operation_status_request, _status_result),
@@ -237,7 +274,8 @@ class FabricAdapter(BaseMicrosoftAdapter):
 
         fabric_request = operation.build_request(invoke_request.payload)
         response = await self._send(operation_spec.operation, fabric_request, access_token)
-        return operation.build_result(response)
+        result = operation.build_result(response)
+        return _apply_limit(result, operation.limit_field, invoke_request.payload.get("top"))
 
     async def _send(self, operation: str, fabric_request: _FabricRequest, access_token: str) -> httpx.Response:
         settings = MicrosoftConnectorSettings()
@@ -251,7 +289,10 @@ class FabricAdapter(BaseMicrosoftAdapter):
                     fabric_request.method,
                     fabric_request.path,
                     params=dict(fabric_request.params or {}),
-                    json=dict(fabric_request.json or {}),
+                    # Only send a body when there is one; an empty ``{}`` still sets
+                    # Content-Type: application/json and a body on a GET. Same fix as
+                    # Power BI and Dataverse.
+                    json=dict(fabric_request.json) if fabric_request.json else None,
                     headers=headers,
                 )
         except httpx.HTTPError as exc:

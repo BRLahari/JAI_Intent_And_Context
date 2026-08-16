@@ -49,7 +49,7 @@ def test_a_real_calendar_id_is_still_honoured():
 
     assert request.path.startswith("/me/calendars/")
     assert request.path.endswith("/events")
-    assert "me/events" != request.path
+    assert request.path != "me/events"
 
 
 def test_an_unrecognised_value_is_passed_through_not_swallowed():

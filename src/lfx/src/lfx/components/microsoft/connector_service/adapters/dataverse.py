@@ -16,6 +16,7 @@ from lfx.components.microsoft.connector_service.adapters.base import (
     BaseMicrosoftAdapter,
     MicrosoftAdapterError,
     RateLimitError,
+    require_field,
 )
 from lfx.components.microsoft.connector_service.settings import MicrosoftConnectorSettings
 
@@ -26,6 +27,23 @@ if TYPE_CHECKING:
 
 _DATAVERSE_API_PATH = "/api/data/v9.2"
 _HTTP_TOO_MANY_REQUESTS = 429
+
+# Dataverse requires explicit OData version negotiation on every request; omitting these
+# makes it fall back to behaviour that differs per endpoint.
+_ODATA_HEADERS: dict[str, str] = {
+    "OData-MaxVersion": "4.0",
+    "OData-Version": "4.0",
+    "Accept": "application/json",
+}
+
+# A create or update answers 204 No Content unless the caller asks for the row back, so
+# every write reported success with an empty record.
+_RETURN_REPRESENTATION = {"Prefer": "return=representation"}
+
+# A PATCH to an id that does not exist is an *upsert* in Dataverse: it silently creates
+# the row. "Update opportunity" with a mistyped id therefore invented an opportunity
+# instead of failing. If-Match: * requires the row to already exist.
+_REQUIRE_EXISTING = {"If-Match": "*"}
 _REQUEST_ID_HEADERS = ("request-id", "client-request-id", "x-ms-request-id", "x-ms-correlation-id")
 _UNSAFE_HOST_SUFFIXES = (".localhost", ".local", ".internal", ".home", ".lan", ".corp", ".arpa")
 _MICROSOFT_DATAVERSE_HOST_PATTERNS = (
@@ -42,6 +60,10 @@ class _DataverseRequest:
     path: str
     params: Mapping[str, Any] | None = None
     json: Mapping[str, Any] | None = None
+    # Dataverse is far more header-driven than Graph: OData version negotiation is
+    # mandatory, writes return no body unless asked to, and a bare PATCH is an upsert.
+    # Without per-request headers none of those can be expressed.
+    headers: Mapping[str, str] | None = None
 
 
 _DataverseRequestBuilder = Callable[[Mapping[str, Any]], _DataverseRequest]
@@ -124,6 +146,30 @@ def _values(payload: Mapping[str, Any]) -> dict[str, Any]:
     return dict(values) if isinstance(values, Mapping) else {}
 
 
+def _present(values: Mapping[str, Any]) -> dict[str, Any]:
+    """Drop keys the caller did not supply.
+
+    The Dynamics builders assembled a fixed dict of every field they know, so a lead
+    created with only a company name also sent ``"firstname": null``. Dataverse treats an
+    explicit null as "clear this attribute", which on an update erases data the caller
+    never mentioned.
+    """
+    return {key: value for key, value in values.items() if value not in (None, "")}
+
+
+def _flag(value: Any, *, default: bool) -> bool:
+    """Interpret a request flag that may arrive as a string.
+
+    A model fills booleans in as ``"false"`` about as often as ``False``, and every
+    non-empty string is truthy -- so ``include_cases="false"`` expanded cases anyway.
+    """
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().casefold() not in {"false", "0", "no", "off", ""}
+
+
 def _json_or_empty(response: httpx.Response) -> Any:
     if not response.content:
         return {}
@@ -156,16 +202,23 @@ def _removed_result(_response: httpx.Response) -> dict[str, Any]:
     return {"removed": True}
 
 
-def _table_path(payload: Mapping[str, Any]) -> str:
-    return f"/{_segment(payload.get('table'))}"
+TABLE_HINT = 'Use the plural entity set name, for example "accounts" or "contacts".'
+RECORD_HINT = "Call dataverse.query_table to get one."
 
 
-def _row_path(payload: Mapping[str, Any]) -> str:
-    return f"{_table_path(payload)}({_segment(payload.get('record_id'))})"
+def _table_path(payload: Mapping[str, Any], operation: str = "dataverse.query_table") -> str:
+    return f"/{_segment(require_field(payload, 'table', operation, hint=TABLE_HINT))}"
+
+
+def _row_path(payload: Mapping[str, Any], operation: str = "dataverse.get_record") -> str:
+    return (
+        f"{_table_path(payload, operation)}"
+        f"({_segment(require_field(payload, 'record_id', operation, hint=RECORD_HINT))})"
+    )
 
 
 def _action_path(payload: Mapping[str, Any]) -> str:
-    action_name = _segment(payload.get("action_name"))
+    action_name = _segment(require_field(payload, "action_name", "dataverse.execute_action"))
     bound_table = payload.get("bound_table")
     bound_record_id = payload.get("bound_record_id")
     if bound_table and bound_record_id:
@@ -181,23 +234,31 @@ def _parameters(payload: Mapping[str, Any]) -> dict[str, Any]:
 def _account_summary_request(payload: Mapping[str, Any]) -> _DataverseRequest:
     params: dict[str, Any] = {"$select": "accountid,name,accountnumber,revenue,emailaddress1,telephone1"}
     expands: list[str] = []
-    if payload.get("include_opportunities", True):
+    if _flag(payload.get("include_opportunities"), default=True):
         expands.append("opportunity_customer_accounts($select=opportunityid,name,estimatedvalue,statecode)")
-    if payload.get("include_cases", True):
+    if _flag(payload.get("include_cases"), default=True):
         expands.append("incident_customer_accounts($select=incidentid,title,prioritycode,statecode)")
     if expands:
         params["$expand"] = ",".join(expands)
-    return _DataverseRequest("GET", f"/accounts({_segment(payload.get('account_id'))})", params=params)
+    account_id = require_field(
+        payload,
+        "account_id",
+        "dynamics.get_account_summary",
+        hint='Call dataverse.query_table on "accounts" to get one.',
+    )
+    return _DataverseRequest("GET", f"/accounts({_segment(account_id)})", params=params)
 
 
 def _lead_values(payload: Mapping[str, Any]) -> dict[str, Any]:
-    return {
-        "subject": payload.get("subject"),
-        "firstname": payload.get("first_name"),
-        "lastname": payload.get("last_name"),
-        "companyname": payload.get("company"),
-        "emailaddress1": payload.get("email"),
-    }
+    return _present(
+        {
+            "subject": payload.get("subject"),
+            "firstname": payload.get("first_name"),
+            "lastname": payload.get("last_name"),
+            "companyname": payload.get("company"),
+            "emailaddress1": payload.get("email"),
+        }
+    )
 
 
 def _opportunity_values(payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -206,11 +267,13 @@ def _opportunity_values(payload: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _case_values(payload: Mapping[str, Any]) -> dict[str, Any]:
-    values = {
-        "title": payload.get("title"),
-        "description": payload.get("description"),
-        "prioritycode": payload.get("priority"),
-    }
+    values = _present(
+        {
+            "title": payload.get("title"),
+            "description": payload.get("description"),
+            "prioritycode": payload.get("priority"),
+        }
+    )
     customer_id = payload.get("customer_id")
     if customer_id:
         values["customerid_account@odata.bind"] = f"/accounts({_segment(customer_id)})"
@@ -223,10 +286,12 @@ def _activity_collection(payload: Mapping[str, Any]) -> str:
 
 
 def _activity_values(payload: Mapping[str, Any]) -> dict[str, Any]:
-    values = {
-        "subject": payload.get("subject"),
-        "description": payload.get("description"),
-    }
+    values = _present(
+        {
+            "subject": payload.get("subject"),
+            "description": payload.get("description"),
+        }
+    )
     regarding_id = payload.get("regarding_id")
     if regarding_id:
         values["regardingobjectid_account@odata.bind"] = f"/accounts({_segment(regarding_id)})"
@@ -251,15 +316,25 @@ _DATAVERSE_OPERATIONS: Mapping[str, _DataverseOperation] = {
         _record_result,
     ),
     "dataverse.create_record": _DataverseOperation(
-        lambda payload: _DataverseRequest("POST", _table_path(payload), json=_values(payload)),
+        lambda payload: _DataverseRequest(
+            "POST",
+            _table_path(payload, "dataverse.create_record"),
+            json=_values(payload),
+            headers=_RETURN_REPRESENTATION,
+        ),
         _record_result,
     ),
     "dataverse.update_record": _DataverseOperation(
-        lambda payload: _DataverseRequest("PATCH", _row_path(payload), json=_values(payload)),
+        lambda payload: _DataverseRequest(
+            "PATCH",
+            _row_path(payload, "dataverse.update_record"),
+            json=_values(payload),
+            headers={**_RETURN_REPRESENTATION, **_REQUIRE_EXISTING},
+        ),
         _record_result,
     ),
     "dataverse.remove_record": _DataverseOperation(
-        lambda payload: _DataverseRequest("DELETE", _row_path(payload)),
+        lambda payload: _DataverseRequest("DELETE", _row_path(payload, "dataverse.remove_record")),
         _removed_result,
     ),
     "dataverse.execute_action": _DataverseOperation(
@@ -273,21 +348,31 @@ _DATAVERSE_OPERATIONS: Mapping[str, _DataverseOperation] = {
         _dynamics_object_result("account_summary"),
     ),
     "dynamics.create_lead": _DataverseOperation(
-        lambda payload: _DataverseRequest("POST", "/leads", json=_lead_values(payload)),
+        lambda payload: _DataverseRequest("POST", "/leads", json=_lead_values(payload), headers=_RETURN_REPRESENTATION),
         _dynamics_object_result("lead"),
     ),
     "dynamics.update_opportunity": _DataverseOperation(
         lambda payload: _DataverseRequest(
-            "PATCH", f"/opportunities({_segment(payload.get('opportunity_id'))})", json=_opportunity_values(payload)
+            "PATCH",
+            f"/opportunities({_segment(require_field(payload, 'opportunity_id', 'dynamics.update_opportunity'))})",
+            json=_opportunity_values(payload),
+            headers={**_RETURN_REPRESENTATION, **_REQUIRE_EXISTING},
         ),
         _dynamics_object_result("opportunity"),
     ),
     "dynamics.create_case": _DataverseOperation(
-        lambda payload: _DataverseRequest("POST", "/incidents", json=_case_values(payload)),
+        lambda payload: _DataverseRequest(
+            "POST", "/incidents", json=_case_values(payload), headers=_RETURN_REPRESENTATION
+        ),
         _dynamics_object_result("case"),
     ),
     "dynamics.add_activity": _DataverseOperation(
-        lambda payload: _DataverseRequest("POST", f"/{_activity_collection(payload)}", json=_activity_values(payload)),
+        lambda payload: _DataverseRequest(
+            "POST",
+            f"/{_activity_collection(payload)}",
+            json=_activity_values(payload),
+            headers=_RETURN_REPRESENTATION,
+        ),
         _dynamics_object_result("activity"),
     ),
 }
@@ -350,7 +435,13 @@ class DataverseAdapter(BaseMicrosoftAdapter):
 
     async def _send(self, operation: str, dataverse_request: _DataverseRequest, access_token: str) -> httpx.Response:
         settings = MicrosoftConnectorSettings()
-        headers = {"Authorization": f"Bearer {access_token}"}
+        # Operation headers are applied over the OData baseline, never the Authorization
+        # header: a builder must not be able to substitute its own credentials.
+        headers = {
+            **_ODATA_HEADERS,
+            **dict(dataverse_request.headers or {}),
+            "Authorization": f"Bearer {access_token}",
+        }
         try:
             async with httpx.AsyncClient(
                 base_url=f"{self._environment_url}{_DATAVERSE_API_PATH}", timeout=settings.http_timeout_seconds
@@ -359,7 +450,10 @@ class DataverseAdapter(BaseMicrosoftAdapter):
                     dataverse_request.method,
                     dataverse_request.path,
                     params=dict(dataverse_request.params or {}),
-                    json=dict(dataverse_request.json or {}),
+                    # Only send a body when there is one. An empty ``{}`` on a GET or
+                    # DELETE still sets Content-Type: application/json, which Dataverse
+                    # rejects on some endpoints.
+                    json=dict(dataverse_request.json) if dataverse_request.json else None,
                     headers=headers,
                 )
         except httpx.HTTPError as exc:

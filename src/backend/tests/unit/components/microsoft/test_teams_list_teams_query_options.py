@@ -41,7 +41,7 @@ async def run_list_teams(payload: dict):
         sent["request"] = request
         return _FakeResponse()
 
-    context = SimpleNamespace(operation="teams.list_teams", payload=payload, access_token="t", send=send)
+    context = SimpleNamespace(operation="teams.list_teams", payload=payload, access_token="t", send=send)  # noqa: S106
     result = await _GRAPH_OPERATIONS["teams.list_teams"].execute(context)
     return sent["request"], result
 

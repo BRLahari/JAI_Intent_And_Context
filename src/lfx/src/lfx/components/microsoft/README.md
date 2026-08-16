@@ -201,6 +201,45 @@ Never recalculate, alter, or guess the hash in component code. Use the values re
 - Keep destructive operations behind confirmation and deployment policy.
 - Treat operations that create local Langflow/JAI side effects as writes even when Microsoft Graph is read-only. For example, `onedrive.index_folder_for_rag` uses `Files.Read.All` because it only reads OneDrive content, but it is `write_low` because it creates a local RAG indexing job or persisted index metadata. It does not require confirmation by default, and every execution must be audited.
 
+## Four resources, not one API
+
+The connector talks to four separate OAuth *resources*, and Entra binds an access token to
+exactly one of them. A token minted for Microsoft Graph is rejected with 401 by
+`api.powerbi.com` no matter which scopes it carries, so the audience is selected per
+operation from its registered `api_family` (see `_shared/resources.py`):
+
+| `api_family` | Resource / token audience |
+| --- | --- |
+| `microsoft_graph` | no explicit scope — the connection's own resource |
+| `powerbi_rest` | `https://analysis.windows.net/powerbi/api/.default` |
+| `fabric_rest` | `https://api.fabric.microsoft.com/.default` |
+| `dataverse_web_api` | `https://<your-org>.crm.dynamics.com/.default` |
+
+Two consequences worth knowing before adding an operation:
+
+- **Scope names are not globally unique.** Power BI and Fabric both publish
+  `Workspace.Read.All`, and they mean different things. Consent requests are therefore
+  resource-qualified (`https://analysis.windows.net/powerbi/api/Workspace.Read.All`), while
+  the registry's `required_scopes` stay short and are matched with the prefix stripped —
+  Entra echoes both forms back depending on the resource.
+- **One connection covers one resource.** Entra will not grant an authorization spanning
+  Outlook *and* Power BI; the request fails at the login page with an unhelpful
+  invalid-scope error. `/api/v1/microsoft/connections` refuses a mixed-resource request up
+  front instead, and each service is connected as its own connection.
+
+Dataverse and Dynamics 365 additionally need the environment origin, which is both the API
+host and the token audience. It is deployment configuration rather than a per-call
+argument, because a payload that could choose it could point the user's credentials at any
+host:
+
+```bash
+LANGFLOW_MICROSOFT_DATAVERSE_ENVIRONMENT_URL=https://contoso.crm.dynamics.com
+```
+
+Connection metadata may override it per connection for tenants running more than one
+environment. Without it, Dataverse and Dynamics operations fail with `INVALID_INPUT`
+naming the setting.
+
 ## Mock mode usage
 
 Mock mode is for local component development, examples, and deterministic tests that must not contact Microsoft.

@@ -20,13 +20,17 @@ from __future__ import annotations
 import pytest
 from lfx.components.microsoft._shared.tool_metadata import microsoft_tool_description, microsoft_tool_name
 from lfx.components.microsoft.calendar.calendar import _CALENDAR_OPERATIONS, OutlookCalendarComponent
+from lfx.components.microsoft.dataverse.dataverse import _DATAVERSE_OPERATIONS, DataverseOperation
+from lfx.components.microsoft.dynamics.dynamics import _DYNAMICS_OPERATIONS, Dynamics365Operation
 from lfx.components.microsoft.excel.excel import _OPERATIONS as EXCEL_OPERATIONS
 from lfx.components.microsoft.excel.excel import ExcelComponent
+from lfx.components.microsoft.fabric.fabric import _FABRIC_OPERATIONS, MicrosoftFabricOperation
 from lfx.components.microsoft.onedrive.onedrive import _OPERATIONS as ONEDRIVE_OPERATIONS
 from lfx.components.microsoft.onedrive.onedrive import OneDriveComponent
 from lfx.components.microsoft.outlook_mail.outlook_mail import _OUTLOOK_OPERATIONS, OutlookMailComponent
 from lfx.components.microsoft.planner.planner import _OPERATIONS as PLANNER_OPERATIONS
 from lfx.components.microsoft.planner.planner import PlannerComponent
+from lfx.components.microsoft.powerbi.powerbi import _POWERBI_OPERATIONS, MicrosoftPowerBIOperation
 from lfx.components.microsoft.powerpoint.powerpoint import _OPERATIONS as POWERPOINT_OPERATIONS
 from lfx.components.microsoft.powerpoint.powerpoint import PowerPointComponent
 from lfx.components.microsoft.sharepoint.sharepoint import _OPERATIONS as SHAREPOINT_OPERATIONS
@@ -55,6 +59,14 @@ TOOL_COMPONENTS = [
     (PlannerComponent, "planner", PLANNER_OPERATIONS),
     (MicrosoftTeamsComponent, "teams", TEAMS_OPERATIONS),
     (ToDoComponent, "todo", TODO_OPERATIONS),
+    # The four non-Graph applications. Power BI declared no tool_mode input at all, so it
+    # had no tool handle; the other three tool_mode'd their per-field inputs but not
+    # `operation`, which both widened the schema past this contract and left the model
+    # unable to pick an operation.
+    (MicrosoftPowerBIOperation, "powerbi", _POWERBI_OPERATIONS),
+    (MicrosoftFabricOperation, "fabric", _FABRIC_OPERATIONS),
+    (DataverseOperation, "dataverse", _DATAVERSE_OPERATIONS),
+    (Dynamics365Operation, "dynamics", _DYNAMICS_OPERATIONS),
 ]
 TOOL_COMPONENT_PARAMS = [pytest.param(*case, id=case[1]) for case in TOOL_COMPONENTS]
 
