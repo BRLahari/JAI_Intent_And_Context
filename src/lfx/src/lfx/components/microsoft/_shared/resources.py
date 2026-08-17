@@ -44,6 +44,43 @@ _STATIC_RESOURCES: dict[ApiFamily, str] = {
 }
 
 
+# Which families are granted together. Consent is per Entra *application*, and Power BI
+# and Fabric are one application: Fabric's Item.* permissions are published by the Power BI
+# Service app, and a Power BI consent comes back carrying them qualified with the Power BI
+# resource URI. So the two can -- and must -- be consented in a single request.
+#
+# The token audience is a separate question and stays per family: a Fabric call needs
+# ``aud=https://api.fabric.microsoft.com`` even though the permission was granted under the
+# Power BI URI. Conflating consent grouping with audience selection is what made a slot
+# holding both components impossible to connect.
+_CONSENT_GROUPS: dict[ApiFamily, ApiFamily] = {
+    ApiFamily.MICROSOFT_GRAPH: ApiFamily.MICROSOFT_GRAPH,
+    ApiFamily.POWERBI_REST: ApiFamily.POWERBI_REST,
+    ApiFamily.FABRIC_REST: ApiFamily.POWERBI_REST,
+    ApiFamily.DATAVERSE_WEB_API: ApiFamily.DATAVERSE_WEB_API,
+}
+
+
+def consent_family_for(api_family: ApiFamily | str) -> ApiFamily:
+    """The family whose resource a consent request for ``api_family`` must be built against.
+
+    Returns the family itself for everything except Fabric, which is consented as Power BI
+    because that is the Entra application publishing its permissions.
+    """
+    family = _coerce(api_family)
+    return _CONSENT_GROUPS.get(family, family)
+
+
+def consent_group_members(consent_family: ApiFamily | str) -> tuple[ApiFamily, ...]:
+    """Every family granted by the same Entra application as ``consent_family``.
+
+    A combined Power BI + Fabric consent has to request both families' scopes, so the
+    scope filter needs the whole group rather than one family's catalog.
+    """
+    target = consent_family_for(consent_family)
+    return tuple(family for family, group in _CONSENT_GROUPS.items() if group is target)
+
+
 def resource_scope_for(api_family: ApiFamily | str, *, environment_url: str | None = None) -> str | None:
     """Return the OAuth scope that mints a token for ``api_family``'s resource.
 
@@ -91,5 +128,7 @@ __all__ = [
     "FABRIC_RESOURCE",
     "GRAPH_RESOURCE",
     "POWERBI_RESOURCE",
+    "consent_family_for",
+    "consent_group_members",
     "resource_scope_for",
 ]
