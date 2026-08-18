@@ -794,21 +794,49 @@ async def _applications_wired_to_slot(
         if not isinstance(template, dict):
             continue
         slot_field = template.get("connection_slot")
-        operation_field = template.get("operation")
         slot = slot_field.get("value") if isinstance(slot_field, dict) else None
-        operation = operation_field.get("value") if isinstance(operation_field, dict) else None
-        if operation is not None and not isinstance(operation, str):
+        if str(slot or _DEFAULT_CONNECTION_SLOT) != connection_slot:
             continue
-        if str(slot or _DEFAULT_CONNECTION_SLOT) != connection_slot or not operation:
-            continue
-        try:
-            applications.append(get_operation_spec(str(operation)).application)
-        except (KeyError, ValueError) as exc:
-            # A node naming an operation the registry does not know is a stale or
-            # hand-edited flow. Skipping it costs that component's scopes; failing the
-            # whole consent over it would cost the user every other component too.
-            logger.debug(f"Microsoft consent skipped unknown operation {operation!r} on slot {connection_slot}: {exc}")
+        application = _application_of_node(template)
+        if application is not None:
+            applications.append(application)
     return list(dict.fromkeys(applications))
+
+
+def _application_of_node(template: dict) -> str | None:
+    """Which Microsoft application a component node belongs to.
+
+    Read from the operation dropdown's *options*, not its selected value. The selected
+    value is absent on a node in tool mode -- the agent chooses the operation at runtime,
+    so the field is hidden and may hold nothing -- while the options list is part of the
+    component's declaration and is always present.
+
+    Relying on the selected value made a tool-mode slot look empty, so its consent
+    silently fell back to Microsoft Graph and the connection came back with the wrong
+    scopes entirely. It worked in testing only because those nodes had been scripted in
+    with an explicit operation set.
+
+    The value is still preferred when present: a node whose options have drifted from the
+    registry is better described by what it is actually set to.
+    """
+    operation_field = template.get("operation")
+    if not isinstance(operation_field, dict):
+        return None
+
+    candidates: list[str] = []
+    value = operation_field.get("value")
+    if isinstance(value, str) and value:
+        candidates.append(value)
+    options = operation_field.get("options")
+    if isinstance(options, list):
+        candidates.extend(option for option in options if isinstance(option, str) and option)
+
+    for candidate in candidates:
+        try:
+            return get_operation_spec(candidate).application
+        except (KeyError, ValueError) as exc:
+            logger.debug(f"Microsoft consent skipped unknown operation {candidate!r}: {exc}")
+    return None
 
 
 async def _resolve_consent_applications(

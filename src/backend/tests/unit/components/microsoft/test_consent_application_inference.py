@@ -205,3 +205,110 @@ async def test_a_good_node_survives_a_broken_neighbour():
     session = _Session(_Flow([None, {"data": {}}, node("powerbi.list_reports", "powerbi")]))
 
     assert await _applications_wired_to_slot(session, FLOW_ID, "powerbi") == ["powerbi"]
+
+
+# --- tool-mode nodes carry no selected operation --------------------------------------------
+
+
+def tool_mode_node(options: list[str], slot: str):
+    """A node in tool mode: the agent picks the operation, so no value is stored."""
+    return {
+        "data": {
+            "node": {
+                "template": {
+                    "connection_slot": {"value": slot},
+                    "operation": {"value": "", "options": options},
+                }
+            }
+        }
+    }
+
+
+DATAVERSE_OPTIONS = [
+    "dataverse.query_table",
+    "dataverse.get_record",
+    "dataverse.create_record",
+]
+DYNAMICS_OPTIONS = ["dynamics.get_account_summary", "dynamics.create_lead"]
+
+
+async def test_a_tool_mode_node_is_still_recognised():
+    """Tool mode hides the operation field, so the selected value may be empty.
+
+    Reading only that value made the slot look empty, so its consent silently fell back to
+    Microsoft Graph -- the connection came back holding Graph scopes and every Dataverse
+    call then failed. Observed on a real deployment; it passed in testing only because
+    those nodes had been scripted in with an explicit operation.
+
+    The options list is part of the component's declaration and is always present.
+    """
+    session = _Session(_Flow([tool_mode_node(DATAVERSE_OPTIONS, "crm")]))
+
+    assert await _applications_wired_to_slot(session, FLOW_ID, "crm") == ["dataverse"]
+
+
+async def test_a_tool_mode_slot_resolves_both_components():
+    session = _Session(_Flow([tool_mode_node(DATAVERSE_OPTIONS, "crm"), tool_mode_node(DYNAMICS_OPTIONS, "crm")]))
+
+    assert await _resolve_consent_applications(session, FLOW_ID, "crm", []) == ["dataverse", "dynamics"]
+
+
+@pytest.mark.parametrize("missing", ["", None])
+async def test_an_absent_operation_value_falls_back_to_the_options(missing):
+    node_body = {
+        "data": {
+            "node": {
+                "template": {
+                    "connection_slot": {"value": "bi"},
+                    "operation": {"value": missing, "options": ["powerbi.list_workspaces"]},
+                }
+            }
+        }
+    }
+
+    assert await _applications_wired_to_slot(_Session(_Flow([node_body])), FLOW_ID, "bi") == ["powerbi"]
+
+
+async def test_a_selected_operation_still_wins_over_the_options():
+    # A node whose options have drifted is better described by what it is set to.
+    node_body = {
+        "data": {
+            "node": {
+                "template": {
+                    "connection_slot": {"value": "bi"},
+                    "operation": {"value": "fabric.list_workspaces", "options": ["powerbi.list_workspaces"]},
+                }
+            }
+        }
+    }
+
+    assert await _applications_wired_to_slot(_Session(_Flow([node_body])), FLOW_ID, "bi") == ["fabric"]
+
+
+async def test_a_node_with_neither_a_value_nor_options_is_skipped():
+    node_body = {"data": {"node": {"template": {"connection_slot": {"value": "crm"}}}}}
+
+    assert await _applications_wired_to_slot(_Session(_Flow([node_body])), FLOW_ID, "crm") == []
+
+
+async def test_unknown_options_do_not_name_an_application():
+    node_body = {
+        "data": {
+            "node": {
+                "template": {
+                    "connection_slot": {"value": "crm"},
+                    "operation": {"value": "", "options": ["removed.operation", "also.gone"]},
+                }
+            }
+        }
+    }
+
+    assert await _applications_wired_to_slot(_Session(_Flow([node_body])), FLOW_ID, "crm") == []
+
+
+async def test_the_connection_node_itself_is_not_an_application():
+    # The Graph Connection node has a slot but no operation field at all.
+    connection_node = {"data": {"node": {"template": {"connection_slot": {"value": "crm"}}}}}
+    session = _Session(_Flow([connection_node, tool_mode_node(DATAVERSE_OPTIONS, "crm")]))
+
+    assert await _applications_wired_to_slot(session, FLOW_ID, "crm") == ["dataverse"]
