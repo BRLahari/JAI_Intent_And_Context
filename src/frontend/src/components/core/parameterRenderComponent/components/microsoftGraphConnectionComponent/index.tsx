@@ -125,6 +125,12 @@ const getMicrosoftConnectionSlotValue = (value: unknown): string => {
     return stringValue;
   }
 
+  // A slot set in the flow JSON arrives as a plain string; one written back by this
+  // widget after connecting arrives as the sanitized connection object.
+  if (typeof value === "string") {
+    return getNonEmptyString(value) ?? "default";
+  }
+
   if (!value || typeof value !== "object") {
     return "default";
   }
@@ -141,11 +147,29 @@ const getMicrosoftConnectionSlotValue = (value: unknown): string => {
   );
 };
 
+/**
+ * The slot this node owns, preferring the name the user set over the widget's own value.
+ *
+ * A flow needs one connection per Microsoft service, but this widget's value only becomes
+ * a real slot name once a connection exists -- before that it is the "default" placeholder
+ * for every node. Reading the sibling `slot_name` field is what lets a second connection
+ * be created at all: without it every connection node authorizes "default", silently
+ * replacing the previous one.
+ */
+const getConfiguredSlot = (
+  value: unknown,
+  nodeClass?: { template?: Record<string, { value?: unknown }> },
+): string => {
+  const named = getNonEmptyString(nodeClass?.template?.slot_name?.value);
+  return named ?? getMicrosoftConnectionSlotValue(value);
+};
+
 export const MicrosoftGraphConnectionComponent = ({
   value,
   handleOnNewValue,
+  nodeClass,
 }: InputProps<string, object>) => {
-  const connectionSlot = getMicrosoftConnectionSlotValue(value);
+  const connectionSlot = getConfiguredSlot(value, nodeClass);
   const flowId = getMicrosoftFlowIdFromLocation();
   const slotQuery = useGetMicrosoftConnectionSlot({ connectionSlot, flowId });
   const authorize = usePostMicrosoftAuthorize({ connectionSlot, flowId });
