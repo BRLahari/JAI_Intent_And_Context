@@ -4047,6 +4047,8 @@
   "components.microsoftgraphconnection.description.add3252f": "Connect Microsoft Graph for this flow without storing tokens in flow JSON.",
   "components.microsoftgraphconnection.display_name.06a041d7": "Microsoft Graph Connection",
   "components.microsoftgraphconnection.inputs.connection_slot.display_name.28d2f3cd": "Microsoft Connection",
+  "components.microsoftgraphconnection.inputs.slot_name.display_name.00a358c5": "Connection Slot",
+  "components.microsoftgraphconnection.inputs.slot_name.info.85348a17": "Which connection slot this node owns. Use a distinct name per Microsoft service -- for example \"default\" for Outlook and Teams, \"powerbi\" for Power BI and Fabric, \"crm\" for Dataverse and Dynamics -- and set the same name on the components wired to it.",
   "components.microsoftgraphconnection.outputs.data.display_name.db1a21a0": "JSON",
   "components.microsoftonedrive.description.57e1a4f8": "Run approved OneDrive operations through the Microsoft Connector Service.",
   "components.microsoftonedrive.display_name.8a7a54d3": "OneDrive",
