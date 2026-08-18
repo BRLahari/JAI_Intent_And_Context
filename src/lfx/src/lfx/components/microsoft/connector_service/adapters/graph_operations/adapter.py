@@ -15,6 +15,7 @@ from lfx.components.microsoft.connector_service.adapters.base import (
     BaseMicrosoftAdapter,
     MicrosoftAdapterError,
     RateLimitError,
+    require_field,
 )
 from lfx.components.microsoft.connector_service.adapters.graph_operations import upload_session
 from lfx.components.microsoft.connector_service.adapters.graph_operations.base import (
@@ -228,7 +229,7 @@ def _mail_messages_list_request(payload: Mapping[str, Any]) -> GraphRequest:
 def _mail_message_get_request(payload: Mapping[str, Any]) -> GraphRequest:
     return GraphRequest(
         "GET",
-        f"/me/messages/{_segment(payload.get('message_id'))}",
+        f"/me/messages/{_required_segment(payload, 'message_id', 'outlook.read_email', _MESSAGE_HINT)}",
         _optional_params(payload, "select"),
     )
 
@@ -349,7 +350,7 @@ def _calendar_events_list_request(payload: Mapping[str, Any]) -> GraphRequest:
 
 def _calendar_event_get_request(payload: Mapping[str, Any]) -> GraphRequest:
     calendar_id = _optional_calendar_id(payload)
-    event_id = _segment(payload.get("event_id"))
+    event_id = _required_segment(payload, "event_id", "calendar.get_event", _EVENT_HINT)
     path = f"/me/calendars/{_segment(calendar_id)}/events/{event_id}" if calendar_id else f"/me/events/{event_id}"
     return GraphRequest("GET", path)
 
@@ -385,28 +386,42 @@ def _create_draft_request(payload: Mapping[str, Any]) -> GraphRequest:
 
 def _update_draft_request(payload: Mapping[str, Any]) -> GraphRequest:
     return GraphRequest(
-        "PATCH", f"/me/messages/{_segment(payload.get('draft_id'))}", body=_message_payload(payload)["message"]
+        "PATCH",
+        f"/me/messages/{_required_segment(payload, 'draft_id', 'outlook.update_draft', _DRAFT_HINT)}",
+        body=_message_payload(payload)["message"],
     )
 
 
 def _send_draft_request(payload: Mapping[str, Any]) -> GraphRequest:
-    return GraphRequest("POST", f"/me/messages/{_segment(payload.get('draft_id'))}/send", body={})
+    return GraphRequest(
+        "POST",
+        f"/me/messages/{_required_segment(payload, 'draft_id', 'outlook.send_draft', _DRAFT_HINT)}/send",
+        body={},
+    )
 
 
 def _reply_email_request(payload: Mapping[str, Any]) -> GraphRequest:
     return GraphRequest(
-        "POST", f"/me/messages/{_segment(payload.get('message_id'))}/reply", body=_message_payload(payload)
+        "POST",
+        f"/me/messages/{_required_segment(payload, 'message_id', 'outlook.reply_email', _MESSAGE_HINT)}/reply",
+        body=_message_payload(payload),
     )
 
 
 def _archive_email_request(payload: Mapping[str, Any]) -> GraphRequest:
     return GraphRequest(
-        "POST", f"/me/messages/{_segment(payload.get('message_id'))}/move", body={"destinationId": "archive"}
+        "POST",
+        f"/me/messages/{_required_segment(payload, 'message_id', 'outlook.archive_email', _MESSAGE_HINT)}/move",
+        body={"destinationId": "archive"},
     )
 
 
 def _delete_email_request(payload: Mapping[str, Any]) -> GraphRequest:
-    return GraphRequest("DELETE", f"/me/messages/{_segment(payload.get('message_id'))}", body={})
+    return GraphRequest(
+        "DELETE",
+        f"/me/messages/{_required_segment(payload, 'message_id', 'outlook.delete_email', _MESSAGE_HINT)}",
+        body={},
+    )
 
 
 def _calendar_get_schedule_request(payload: Mapping[str, Any]) -> GraphRequest:
@@ -486,14 +501,14 @@ def _calendar_event_create_request(payload: Mapping[str, Any]) -> GraphRequest:
 
 def _calendar_event_update_request(payload: Mapping[str, Any]) -> GraphRequest:
     calendar_id = _optional_calendar_id(payload)
-    event_id = _segment(payload.get("event_id"))
+    event_id = _required_segment(payload, "event_id", "calendar.update_event", _EVENT_HINT)
     path = f"/me/calendars/{_segment(calendar_id)}/events/{event_id}" if calendar_id else f"/me/events/{event_id}"
     return GraphRequest("PATCH", path, body=_event_payload(payload))
 
 
 def _calendar_event_cancel_request(payload: Mapping[str, Any]) -> GraphRequest:
     calendar_id = _optional_calendar_id(payload)
-    event_id = _segment(payload.get("event_id"))
+    event_id = _required_segment(payload, "event_id", "calendar.cancel_event", _EVENT_HINT)
     path = (
         f"/me/calendars/{_segment(calendar_id)}/events/{event_id}/cancel"
         if calendar_id
@@ -520,6 +535,56 @@ def _drive_root(payload: Mapping[str, Any]) -> str:
     return "/me/drive"
 
 
+_SITE_HINT = "Call sharepoint.list_sites first and use the `id` of the site."
+_SHAREPOINT_ITEM_HINT = "Call sharepoint.search_documents first and use the `id` of the file."
+_SHAREPOINT_LIST_HINT = "The id of the SharePoint list to act on."
+_MESSAGE_HINT = "Call outlook.search_emails first and use the `id` of the message."
+_DRAFT_HINT = "The id returned when the draft was created."
+_EVENT_HINT = "Call calendar.list_events first and use the `id` of the event."
+_FILE_HINT = "Call onedrive.search_files or onedrive.list_folder to get the file id."
+_WORKSHEET_HINT = "Call excel.read_workbook to list the worksheets."
+_TABLE_HINT = "Call excel.read_workbook to list the tables."
+_ADDRESS_HINT = 'A range address such as "A1:B10".'
+_PLAN_HINT = "Call planner.list_plans first and use the `id` of the plan."
+_PTASK_HINT = "Call planner.list_tasks first and use the `id` of the task."
+_TEAM_HINT = "Call teams.list_teams first and use the `id` of the team."
+_CHANNEL_HINT = "Call teams.list_channels first and use the `id` of the channel."
+_CHAT_HINT = "Call teams.list_chats first and use the `id` of the chat."
+_BUSINESS_HINT = "Call bookings.list_businesses first and use the `id` of the business."
+
+
+def _required_segment(payload: Mapping[str, Any], field: str, operation: str, hint: str) -> str:
+    """One URL segment from a required field, refusing the call when it is absent."""
+    return _segment(require_field(payload, field, operation, hint=hint))
+
+
+def _sharepoint_drive_root(payload: Mapping[str, Any], operation: str) -> str:
+    """Address a SharePoint document library, refusing to fall back to personal OneDrive.
+
+    ``_drive_root`` ends at ``/me/drive`` when nothing identifies a drive, which is right
+    for OneDrive and wrong here: a SharePoint operation with no site has no sensible
+    default. Sharing that fallback meant a SharePoint item id was looked up in the caller's
+    own OneDrive, and because item ids are drive-scoped that is a 404 naming nothing --
+    indistinguishable from a file that genuinely does not exist.
+    """
+    drive_id = payload.get("drive_id")
+    if drive_id:
+        return f"/drives/{_segment(drive_id)}"
+    site_id = require_field(payload, "site_id", operation, hint=_SITE_HINT)
+    return f"/sites/{_segment(site_id)}/drive"
+
+
+def _sharepoint_file_request(payload: Mapping[str, Any]) -> GraphRequest:
+    """Read a file's metadata from a SharePoint library rather than from OneDrive.
+
+    This shared ``onedrive.read_file``'s builder, so it inherited that fallback and looked
+    for SharePoint items in the caller's personal drive.
+    """
+    root = _sharepoint_drive_root(payload, "sharepoint.read_file")
+    item_id = require_field(payload, "item_id", "sharepoint.read_file", hint=_SHAREPOINT_ITEM_HINT)
+    return GraphRequest("GET", f"{root}/items/{_segment(item_id)}")
+
+
 def _drive_files_list_request(payload: Mapping[str, Any]) -> GraphRequest:
     """List a folder's children, honouring folder_id whether or not a drive id came with it.
 
@@ -535,7 +600,10 @@ def _drive_files_list_request(payload: Mapping[str, Any]) -> GraphRequest:
 
 
 def _drive_file_metadata_request(payload: Mapping[str, Any]) -> GraphRequest:
+    # Either spelling is accepted, so the guard runs against whichever arrived rather than
+    # against one fixed key.
     item_id = payload.get("item_id") or payload.get("file_id")
+    require_field({"item_id": item_id}, "item_id", "onedrive.read_file", hint=_FILE_HINT)
     return GraphRequest("GET", f"{_drive_root(payload)}/items/{_segment(item_id)}")
 
 
@@ -618,7 +686,9 @@ def _drive_delete_request(payload: Mapping[str, Any]) -> GraphRequest:
     # The last drive builder without a fallback: with no drive_id this produced
     # "/drives/None/items/{id}" and an opaque 400 -- on a destructive operation the user had
     # already approved through the confirmation handshake, which is the worst place to fail.
-    item_id = payload.get("item_id") or payload.get("file_id")
+    item_id = require_field(payload, "item_id", "onedrive.remove_file", hint=_FILE_HINT) or require_field(
+        payload, "file_id", "onedrive.remove_file", hint=_FILE_HINT
+    )
     return GraphRequest("DELETE", f"{_drive_root(payload)}/items/{_segment(item_id)}", body={})
 
 
@@ -805,48 +875,55 @@ def _sharepoint_sites_list_request(payload: Mapping[str, Any]) -> GraphRequest:
 
 
 def _sharepoint_search_documents_request(payload: Mapping[str, Any]) -> GraphRequest:
-    site_id = payload.get("site_id")
+    """Search one site's document library.
+
+    Falling back to ``/me/drive`` here searched the caller's personal OneDrive and reported
+    the result as a SharePoint search -- either nothing, or somebody else's files. A search
+    with no site to search is not a search, so it is refused.
+    """
+    root = _sharepoint_drive_root(payload, "sharepoint.search_documents")
     query = _segment(payload.get("query", ""))
-    path = (
-        f"/sites/{_segment(site_id)}/drive/root/search(q='{query}')"
-        if site_id
-        else f"/me/drive/root/search(q='{query}')"
-    )
-    return GraphRequest("GET", path, _optional_params(payload, "top"))
+    return GraphRequest("GET", f"{root}/root/search(q='{query}')", _optional_params(payload, "top"))
 
 
 def _sharepoint_list_items_request(payload: Mapping[str, Any]) -> GraphRequest:
+    site_id = require_field(payload, "site_id", "sharepoint.list_items", hint=_SITE_HINT)
+    list_id = require_field(payload, "list_id", "sharepoint.list_items", hint=_SHAREPOINT_LIST_HINT)
     return GraphRequest(
         "GET",
-        f"/sites/{_segment(payload.get('site_id'))}/lists/{_segment(payload.get('list_id'))}/items",
+        f"/sites/{_segment(site_id)}/lists/{_segment(list_id)}/items",
         _optional_params(payload, "top", "filter", "select"),
     )
 
 
 def _sharepoint_create_list_item_request(payload: Mapping[str, Any]) -> GraphRequest:
+    site_id = require_field(payload, "site_id", "sharepoint.create_list_item", hint=_SITE_HINT)
+    list_id = require_field(payload, "list_id", "sharepoint.create_list_item", hint=_SHAREPOINT_LIST_HINT)
     return GraphRequest(
         "POST",
-        f"/sites/{_segment(payload.get('site_id'))}/lists/{_segment(payload.get('list_id'))}/items",
+        f"/sites/{_segment(site_id)}/lists/{_segment(list_id)}/items",
         body={"fields": dict(payload.get("fields") or {})},
     )
 
 
 def _sharepoint_update_list_item_request(payload: Mapping[str, Any]) -> GraphRequest:
+    site_id = require_field(payload, "site_id", "sharepoint.update_list_item", hint=_SITE_HINT)
+    list_id = require_field(payload, "list_id", "sharepoint.update_list_item", hint=_SHAREPOINT_LIST_HINT)
+    item_id = require_field(payload, "item_id", "sharepoint.update_list_item", hint=_SHAREPOINT_ITEM_HINT)
     return GraphRequest(
         "PATCH",
-        f"/sites/{_segment(payload.get('site_id'))}/lists/{_segment(payload.get('list_id'))}/items/{_segment(payload.get('item_id'))}/fields",
+        f"/sites/{_segment(site_id)}/lists/{_segment(list_id)}/items/{_segment(item_id)}/fields",
         body=dict(payload.get("fields") or {}),
     )
 
 
 def _sharepoint_delete_item_request(payload: Mapping[str, Any]) -> GraphRequest:
+    item_id = require_field(payload, "item_id", "sharepoint.delete_item", hint=_SHAREPOINT_ITEM_HINT)
     if payload.get("list_id"):
-        path = (
-            f"/sites/{_segment(payload.get('site_id'))}/lists/{_segment(payload.get('list_id'))}"
-            f"/items/{_segment(payload.get('item_id'))}"
-        )
+        site_id = require_field(payload, "site_id", "sharepoint.delete_item", hint=_SITE_HINT)
+        path = f"/sites/{_segment(site_id)}/lists/{_segment(payload['list_id'])}/items/{_segment(item_id)}"
     else:
-        path = f"/drives/{_segment(payload.get('drive_id'))}/items/{_segment(payload.get('item_id'))}"
+        path = f"{_sharepoint_drive_root(payload, 'sharepoint.delete_item')}/items/{_segment(item_id)}"
     return GraphRequest("DELETE", path, body={})
 
 
@@ -857,9 +934,11 @@ def _chat_message_body(payload: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _teams_send_channel_message_request(payload: Mapping[str, Any]) -> GraphRequest:
+    team_id = require_field(payload, "team_id", "teams.send_channel_message", hint=_TEAM_HINT)
+    channel_id = require_field(payload, "channel_id", "teams.send_channel_message", hint=_CHANNEL_HINT)
     return GraphRequest(
         "POST",
-        f"/teams/{_segment(payload.get('team_id'))}/channels/{_segment(payload.get('channel_id'))}/messages",
+        f"/teams/{_segment(team_id)}/channels/{_segment(channel_id)}/messages",
         body=_chat_message_body(payload),
     )
 
@@ -867,7 +946,7 @@ def _teams_send_channel_message_request(payload: Mapping[str, Any]) -> GraphRequ
 def _teams_send_chat_message_request(payload: Mapping[str, Any]) -> GraphRequest:
     return GraphRequest(
         "POST",
-        f"/chats/{_segment(payload.get('chat_id'))}/messages",
+        f"/chats/{_required_segment(payload, 'chat_id', 'teams.send_chat_message', _CHAT_HINT)}/messages",
         body=_chat_message_body(payload),
     )
 
@@ -875,7 +954,7 @@ def _teams_send_chat_message_request(payload: Mapping[str, Any]) -> GraphRequest
 def _teams_notify_user_request(payload: Mapping[str, Any]) -> GraphRequest:
     return GraphRequest(
         "POST",
-        f"/users/{_segment(payload.get('user_id'))}/chats",
+        f"/users/{_required_segment(payload, 'user_id', 'teams.notify_user', _TEAM_HINT)}/chats",
         body=_chat_message_body(payload),
     )
 
@@ -896,11 +975,36 @@ def _bookings_cancel_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
     return {"cancellationMessage": str(payload.get("reason") or "Cancelled by Langflow.")}
 
 
+def _bookings_path(payload: Mapping[str, Any], operation: str, suffix: str) -> str:
+    """Path under one Bookings business, which every Bookings operation is scoped to."""
+    business_id = _required_segment(payload, "business_id", operation, _BUSINESS_HINT)
+    return f"/solutions/bookingBusinesses/{business_id}/{suffix}"
+
+
+def _bookings_create_appointment_request(payload: Mapping[str, Any]) -> GraphRequest:
+    business_id = _required_segment(payload, "business_id", "bookings.create_appointment", _BUSINESS_HINT)
+    return GraphRequest(
+        "POST",
+        f"/solutions/bookingBusinesses/{business_id}/appointments",
+        body=_bookings_appointment_payload(payload),
+    )
+
+
+def _bookings_cancel_appointment_request(payload: Mapping[str, Any]) -> GraphRequest:
+    business_id = _required_segment(payload, "business_id", "bookings.cancel_appointment", _BUSINESS_HINT)
+    appointment_id = _required_segment(payload, "appointment_id", "bookings.cancel_appointment", _BUSINESS_HINT)
+    return GraphRequest(
+        "POST",
+        f"/solutions/bookingBusinesses/{business_id}/appointments/{appointment_id}/cancel",
+        body=_bookings_cancel_payload(payload),
+    )
+
+
 def _planner_tasks_list_request(payload: Mapping[str, Any]) -> GraphRequest:
     if payload.get("bucket_id"):
         path = f"/planner/buckets/{_segment(payload.get('bucket_id'))}/tasks"
     else:
-        path = f"/planner/plans/{_segment(payload.get('plan_id'))}/tasks"
+        path = f"/planner/plans/{_required_segment(payload, 'plan_id', 'planner.list_tasks', _PLAN_HINT)}/tasks"
     return GraphRequest("GET", path, _optional_params(payload, "top"))
 
 
@@ -953,7 +1057,7 @@ def _planner_assign_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
     return {"assignments": {user_id: {"@odata.type": "microsoft.graph.plannerAssignment", "orderHint": " !"}}}
 
 
-def _workbook_item_path(payload: Mapping[str, Any]) -> str:
+def _workbook_item_path(payload: Mapping[str, Any], operation: str = "excel.read_workbook") -> str:
     """Address a workbook, defaulting to the caller's own drive.
 
     Every Excel operation routes through here, and the path was built unconditionally as
@@ -967,7 +1071,7 @@ def _workbook_item_path(payload: Mapping[str, Any]) -> str:
     """
     drive_id = payload.get("drive_id")
     root = f"/drives/{_segment(drive_id)}" if drive_id else "/me/drive"
-    return f"{root}/items/{_segment(payload.get('item_id'))}/workbook"
+    return f"{root}/items/{_segment(require_field(payload, 'item_id', operation, hint=_FILE_HINT))}/workbook"
 
 
 def _wants(value: Any) -> bool:
@@ -1012,29 +1116,34 @@ class _AnalyzeWorkbookOperation:
         return {"analysis": analysis}
 
 
-def _excel_worksheet_path(payload: Mapping[str, Any]) -> str:
-    return f"{_workbook_item_path(payload)}/worksheets/{_segment(payload.get('worksheet_id'))}"
+def _excel_worksheet_path(payload: Mapping[str, Any], operation: str = "excel.read_worksheet") -> str:
+    worksheet_id = require_field(payload, "worksheet_id", operation, hint=_WORKSHEET_HINT)
+    return f"{_workbook_item_path(payload, operation)}/worksheets/{_segment(worksheet_id)}"
 
 
-def _excel_range_path(payload: Mapping[str, Any]) -> str:
-    return f"{_excel_worksheet_path(payload)}/range(address='{quote(str(payload.get('address')), safe='')}')"
+def _excel_range_path(payload: Mapping[str, Any], operation: str = "excel.read_range") -> str:
+    address = require_field(payload, "address", operation, hint=_ADDRESS_HINT)
+    return f"{_excel_worksheet_path(payload, operation)}/range(address='{quote(str(address), safe='')}')"
 
 
 def _excel_range_request(payload: Mapping[str, Any]) -> GraphRequest:
-    return GraphRequest("GET", _excel_range_path(payload))
+    return GraphRequest("GET", _excel_range_path(payload, "excel.read_range"))
 
 
 def _excel_append_rows_request(payload: Mapping[str, Any]) -> GraphRequest:
+    # table_id is genuinely optional: with one, rows are appended to a table; without, they
+    # are written to an explicit range instead. Requiring it would remove that second form.
     body = {"values": payload.get("values", [])}
-    if payload.get("table_id") not in (None, ""):
-        path = f"{_workbook_item_path(payload)}/tables/{_segment(payload.get('table_id'))}/rows/add"
+    table_id = payload.get("table_id")
+    if table_id:
+        path = f"{_workbook_item_path(payload, 'excel.append_rows')}/tables/{_segment(table_id)}/rows/add"
         return GraphRequest("POST", path, body=body)
-    return GraphRequest("PATCH", _excel_range_path(payload), body=body)
+    return GraphRequest("PATCH", _excel_range_path(payload, "excel.append_rows"), body=body)
 
 
 def _excel_update_range_request(payload: Mapping[str, Any]) -> GraphRequest:
     body = {"values": payload.get("values", [])}
-    return GraphRequest("PATCH", _excel_range_path(payload), body=body)
+    return GraphRequest("PATCH", _excel_range_path(payload, "excel.update_range"), body=body)
 
 
 # Words a caller uses to mean "the usual list" instead of naming one. Graph has no
@@ -1185,7 +1294,10 @@ _GRAPH_OPERATIONS: Mapping[str, SimpleGraphOperation] = {
     "onedrive.remove_file": SimpleGraphOperation(_drive_delete_request, lambda _data: {"removed": True}),
     "teams.list_teams": _JoinedTeamsOperation(),
     "teams.list_channels": SimpleGraphOperation(
-        lambda payload: GraphRequest("GET", f"/teams/{_segment(payload.get('team_id'))}/channels"),
+        lambda payload: GraphRequest(
+            "GET",
+            f"/teams/{_required_segment(payload, 'team_id', 'teams.list_channels', _TEAM_HINT)}/channels",
+        ),
         _collection_result("channels"),
     ),
     "teams.list_chats": SimpleGraphOperation(
@@ -1206,14 +1318,17 @@ _GRAPH_OPERATIONS: Mapping[str, SimpleGraphOperation] = {
     ),
     "sharepoint.list_sites": SimpleGraphOperation(_sharepoint_sites_list_request, _collection_result("sites")),
     "sharepoint.list_drives": SimpleGraphOperation(
-        lambda payload: GraphRequest("GET", f"/sites/{_segment(payload.get('site_id'))}/drives"),
+        lambda payload: GraphRequest(
+            "GET",
+            f"/sites/{_required_segment(payload, 'site_id', 'sharepoint.list_drives', _SITE_HINT)}/drives",
+        ),
         _collection_result("drives"),
     ),
     "sharepoint.search_documents": SimpleGraphOperation(
         _sharepoint_search_documents_request,
         _collection_result("documents"),
     ),
-    "sharepoint.read_file": SimpleGraphOperation(_drive_file_metadata_request, _object_result("file")),
+    "sharepoint.read_file": SimpleGraphOperation(_sharepoint_file_request, _object_result("file")),
     "sharepoint.list_items": SimpleGraphOperation(_sharepoint_list_items_request, _collection_result("items")),
     "sharepoint.create_list_item": SimpleGraphOperation(_sharepoint_create_list_item_request, _object_result("item")),
     "sharepoint.update_list_item": SimpleGraphOperation(_sharepoint_update_list_item_request, _object_result("item")),
@@ -1299,7 +1414,10 @@ _GRAPH_OPERATIONS: Mapping[str, SimpleGraphOperation] = {
         _collection_result("plans"),
     ),
     "planner.list_buckets": SimpleGraphOperation(
-        lambda payload: GraphRequest("GET", f"/planner/plans/{_segment(payload.get('plan_id'))}/buckets"),
+        lambda payload: GraphRequest(
+            "GET",
+            f"/planner/plans/{_required_segment(payload, 'plan_id', 'planner.list_buckets', _PLAN_HINT)}/buckets",
+        ),
         _collection_result("buckets"),
     ),
     "planner.list_tasks": SimpleGraphOperation(_planner_tasks_list_request, _collection_result("tasks")),
@@ -1310,7 +1428,7 @@ _GRAPH_OPERATIONS: Mapping[str, SimpleGraphOperation] = {
     "planner.update_task": SimpleGraphOperation(
         lambda payload: GraphRequest(
             "PATCH",
-            f"/planner/tasks/{_segment(payload.get('task_id'))}",
+            f"/planner/tasks/{_required_segment(payload, 'task_id', 'planner.update_task', _PTASK_HINT)}",
             body=_planner_task_payload(payload),
         ),
         _object_result("task"),
@@ -1318,13 +1436,17 @@ _GRAPH_OPERATIONS: Mapping[str, SimpleGraphOperation] = {
     "planner.assign_task": SimpleGraphOperation(
         lambda payload: GraphRequest(
             "PATCH",
-            f"/planner/tasks/{_segment(payload.get('task_id'))}",
+            f"/planner/tasks/{_required_segment(payload, 'task_id', 'planner.assign_task', _PTASK_HINT)}",
             body=_planner_assign_payload(payload),
         ),
         _object_result("task"),
     ),
     "planner.remove_task": SimpleGraphOperation(
-        lambda payload: GraphRequest("DELETE", f"/planner/tasks/{_segment(payload.get('task_id'))}", body={}),
+        lambda payload: GraphRequest(
+            "DELETE",
+            f"/planner/tasks/{_required_segment(payload, 'task_id', 'planner.remove_task', _PTASK_HINT)}",
+            body={},
+        ),
         lambda _data: {"removed": True},
     ),
     "bookings.list_businesses": SimpleGraphOperation(
@@ -1332,31 +1454,19 @@ _GRAPH_OPERATIONS: Mapping[str, SimpleGraphOperation] = {
         _collection_result("businesses"),
     ),
     "bookings.list_services": SimpleGraphOperation(
-        lambda payload: GraphRequest(
-            "GET", f"/solutions/bookingBusinesses/{_segment(payload.get('business_id'))}/services"
-        ),
+        lambda payload: GraphRequest("GET", _bookings_path(payload, "bookings.list_services", "services")),
         _collection_result("services"),
     ),
     "bookings.list_staff": SimpleGraphOperation(
-        lambda payload: GraphRequest(
-            "GET", f"/solutions/bookingBusinesses/{_segment(payload.get('business_id'))}/staffMembers"
-        ),
+        lambda payload: GraphRequest("GET", _bookings_path(payload, "bookings.list_staff", "staffMembers")),
         _collection_result("staff"),
     ),
     "bookings.create_appointment": SimpleGraphOperation(
-        lambda payload: GraphRequest(
-            "POST",
-            f"/solutions/bookingBusinesses/{_segment(payload.get('business_id'))}/appointments",
-            body=_bookings_appointment_payload(payload),
-        ),
+        _bookings_create_appointment_request,
         _object_result("appointment"),
     ),
     "bookings.cancel_appointment": SimpleGraphOperation(
-        lambda payload: GraphRequest(
-            "POST",
-            f"/solutions/bookingBusinesses/{_segment(payload.get('business_id'))}/appointments/{_segment(payload.get('appointment_id'))}/cancel",
-            body=_bookings_cancel_payload(payload),
-        ),
+        _bookings_cancel_appointment_request,
         lambda _data: {"cancelled": True},
     ),
 }
