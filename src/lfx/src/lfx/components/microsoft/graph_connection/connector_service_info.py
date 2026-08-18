@@ -8,7 +8,7 @@ from typing import Any
 
 from lfx.custom import Component
 from lfx.inputs.inputs import ConnectionInput
-from lfx.io import Output
+from lfx.io import Output, StrInput
 from lfx.schema import Data
 
 _DEFAULT_SLOT = "default"
@@ -49,14 +49,42 @@ class MicrosoftGraphConnection(Component):
             options=[{"name": _DEFAULT_SLOT, "icon": "Microsoft", "link": ""}],
             helper_text="Connection slot/alias only; tokens stay in connector storage.",
             button_metadata={"variant": "primary", "icon": "Microsoft"},
-        )
+        ),
+        # A flow needs one connection per Microsoft service -- Entra issues a token for a
+        # single resource, so Graph, Power BI and Dataverse cannot share one. Each of those
+        # connections lives in its own slot, and this is where the slot is named.
+        #
+        # Without it the connection widget above is pinned to "default": every connection
+        # node in a flow binds to the same slot, silently replacing the previous one, and a
+        # second service simply cannot be connected. The components that consume a
+        # connection already expose the same field; this is its counterpart on the node
+        # that creates one.
+        StrInput(
+            name="slot_name",
+            display_name="Connection Slot",
+            value=_DEFAULT_SLOT,
+            info=(
+                "Which connection slot this node owns. Use a distinct name per Microsoft "
+                'service -- for example "default" for Outlook and Teams, "powerbi" for '
+                'Power BI and Fabric, "crm" for Dataverse and Dynamics -- and set the same '
+                "name on the components wired to it."
+            ),
+            advanced=True,
+        ),
     ]
     outputs = [Output(display_name="JSON", name="data", method="build_connection")]
 
     def build_connection(self) -> Data:
         """Return the safe runtime connection contract for downstream Microsoft components."""
         connection_slot, safe_connection = self.extract_slot_and_connection(self.connection_slot)
+        # An explicitly named slot wins over whatever the connection widget carries: the
+        # widget's value is written by the frontend when a connection is made, so on a node
+        # that has never been connected it is still the "default" placeholder.
+        named_slot = str(getattr(self, "slot_name", "") or "").strip()
+        if named_slot:
+            connection_slot = named_slot
         connection_data = safe_connection or {"connection_slot": connection_slot}
+        connection_data["connection_slot"] = connection_slot
 
         legacy_connection_id = str(getattr(self, "connection_id", "") or "").strip()
         if safe_connection is None and legacy_connection_id and legacy_connection_id != _DEFAULT_SLOT:
