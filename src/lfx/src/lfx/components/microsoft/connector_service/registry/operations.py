@@ -942,8 +942,9 @@ OPERATION_SPECS: tuple[OperationSpec, ...] = (
         ("user_impersonation",),
         (
             "Read a Dynamics 365 account summary. `account_id` is the account GUID; find one with "
-            "dataverse.query_table"
-            'on the "accounts" table first.'
+            'dataverse.query_table on the "accounts" table first. `include_opportunities` and '
+            "`include_cases` default to true and add related rows; they are dropped automatically on "
+            "environments where Sales or Customer Service is not installed."
         ),
         request_fields=("account_id", "include_opportunities", "include_cases"),
         response_fields=("account_summary",),
