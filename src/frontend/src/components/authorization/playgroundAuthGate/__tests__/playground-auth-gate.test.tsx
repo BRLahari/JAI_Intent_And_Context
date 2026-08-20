@@ -225,3 +225,66 @@ describe("PlaygroundAuthGate - Auth Decision Logic", () => {
     });
   });
 });
+
+/**
+ * Where the gate sends people after login.
+ *
+ * The gate guards both `/playground/:id/` and `/workspace/:id/`, but its redirect target
+ * was hardcoded to the playground. Sharing a workspace link with someone logged out sent
+ * them to login and then dropped them on the playground -- a different page entirely, with
+ * no indication anything had gone wrong.
+ */
+import { loginRedirectTarget } from "../login-redirect-target";
+
+function redirectParamOf(target: string): string | null {
+  // Read it back exactly as useSanitizeRedirectUrl does, so the test fails if the
+  // encoding here and the decoding there ever stop agreeing.
+  return new URLSearchParams(target.split("?")[1]).get("redirect");
+}
+
+describe("PlaygroundAuthGate - login redirect target", () => {
+  const id = "3d8271de-d75a-46d9-98c4-a7e2f7b9ec77";
+
+  it("returns a workspace visitor to the workspace", () => {
+    const target = loginRedirectTarget(`/workspace/${id}/`);
+
+    expect(redirectParamOf(target)).toBe(`/workspace/${id}/`);
+  });
+
+  it("still returns a playground visitor to the playground", () => {
+    const target = loginRedirectTarget(`/playground/${id}/`);
+
+    expect(redirectParamOf(target)).toBe(`/playground/${id}/`);
+  });
+
+  it("never sends a workspace visitor to the playground", () => {
+    // The actual regression: both routes carry an :id, so a hardcoded target looked
+    // plausible and produced a valid URL for the wrong page.
+    expect(loginRedirectTarget(`/workspace/${id}/`)).not.toContain(
+      "playground",
+    );
+  });
+
+  it("keeps a query string intact instead of truncating the redirect", () => {
+    const target = loginRedirectTarget(
+      `/workspace/${id}/`,
+      "?session=abc&view=memory",
+    );
+
+    expect(redirectParamOf(target)).toBe(
+      `/workspace/${id}/?session=abc&view=memory`,
+    );
+  });
+
+  it("encodes the path so the query parameter cannot be terminated early", () => {
+    const target = loginRedirectTarget("/workspace/x/", "?a=1&b=2");
+
+    expect(target).toBe("/login?redirect=%2Fworkspace%2Fx%2F%3Fa%3D1%26b%3D2");
+  });
+
+  it("handles a path with no search string", () => {
+    expect(redirectParamOf(loginRedirectTarget("/workspace/x/"))).toBe(
+      "/workspace/x/",
+    );
+  });
+});
