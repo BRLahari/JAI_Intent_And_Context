@@ -1,21 +1,22 @@
 import { useContext, useEffect, useState } from "react";
-import { Navigate, useParams } from "react-router-dom";
+import { Navigate, useLocation } from "react-router-dom";
 import { AuthContext } from "@/contexts/authContext";
 import {
   useGetAuthSession,
   useGetAutoLogin,
 } from "@/controllers/API/queries/auth";
 import { useGetVersionQuery } from "@/controllers/API/queries/version";
+import { LoadingPage } from "@/pages/LoadingPage";
 import useAuthStore from "@/stores/authStore";
 import type { Users } from "@/types/api";
-import { LoadingPage } from "@/pages/LoadingPage";
+import { loginRedirectTarget } from "./login-redirect-target";
 
 export function PlaygroundAuthGate({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const { id } = useParams();
+  const location = useLocation();
   const { setUserData, storeApiKey } = useContext(AuthContext);
   const setIsAuthenticated = useAuthStore((state) => state.setIsAuthenticated);
   const setIsAdmin = useAuthStore((state) => state.setIsAdmin);
@@ -60,8 +61,12 @@ export function PlaygroundAuthGate({
   }
 
   if (autoLogin === false && !isAuthenticated) {
-    const currentPath = `/playground/${id}/`;
-    return <Navigate to={`/login?redirect=${currentPath}`} replace />;
+    return (
+      <Navigate
+        to={loginRedirectTarget(location.pathname, location.search)}
+        replace
+      />
+    );
   }
 
   return <>{children}</>;
