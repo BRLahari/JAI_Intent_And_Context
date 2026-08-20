@@ -5,7 +5,7 @@ from __future__ import annotations
 import ipaddress
 import re
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, urlsplit, urlunsplit
 
@@ -27,6 +27,22 @@ if TYPE_CHECKING:
 
 _DATAVERSE_API_PATH = "/api/data/v9.2"
 _HTTP_TOO_MANY_REQUESTS = 429
+_HTTP_BAD_REQUEST = 400
+
+# Dataverse error codes are hexadecimal Microsoft constants (0x80060888). Bounded as a
+# belt-and-braces measure against an unexpected server response, as Graph's are.
+_MAX_DATAVERSE_ERROR_CODE = 100
+
+# Our own fixed vocabulary for the failures worth reacting to. Dataverse's prose is
+# matched against these markers but never carried out of this module -- see
+# ``_add_error_details_from_body`` for why the message itself is dropped.
+_DATAVERSE_ERROR_KINDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("unknown_property", ("could not find a property named", "does not exist on type")),
+    ("unknown_entity_set", ("resource not found for the segment",)),
+    ("not_a_member", ("is not a member of the organization",)),
+    ("no_privilege", ("privilege", "insufficient permission")),
+    ("invalid_query", ("syntax error at position", "invalid filter")),
+)
 
 # Dataverse requires explicit OData version negotiation on every request; omitting these
 # makes it fall back to behaviour that differs per endpoint.
@@ -378,6 +394,68 @@ _DATAVERSE_OPERATIONS: Mapping[str, _DataverseOperation] = {
 }
 
 
+def _split_expand(expand: str) -> list[str]:
+    """Split an OData ``$expand`` into relationship names.
+
+    A naive ``split(",")`` is wrong here: each expansion carries its own nested
+    ``$select`` whose column list is comma-separated too, so
+    ``a($select=x,y),b($select=z)`` would come apart in the middle of ``a``.
+    """
+    segments: list[str] = []
+    current: list[str] = []
+    depth = 0
+    for char in expand:
+        if char == "," and depth == 0:
+            segments.append("".join(current))
+            current = []
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth = max(0, depth - 1)
+        current.append(char)
+    segments.append("".join(current))
+    return [segment.split("(", 1)[0].strip() for segment in segments if segment.strip()]
+
+
+def _without_rejected_expansions(
+    dataverse_request: _DataverseRequest, error: MicrosoftAdapterError
+) -> _DataverseRequest | None:
+    """The same request minus ``$expand``, when that is what Dataverse rejected.
+
+    ``dynamics.get_account_summary`` expands opportunities and cases by default, but those
+    tables exist only where Sales and Customer Service are installed. On an environment
+    without them Dataverse rejects the *whole* request, so the operation returned nothing
+    at all -- not even the account, which it could read perfectly well. Found in use: a
+    tenant with sample accounts and no Sales app answered every call with a bare HTTP 400.
+
+    Returning the account without the expansions is the useful answer, and the caller is
+    told which ones were dropped rather than being left to wonder why they are missing.
+
+    ``None`` means this was not an expansion problem and the original error stands: a
+    missing privilege or a wrong entity set must not be retried into a misleading success.
+    """
+    params = dataverse_request.params
+    if not params or "$expand" not in params:
+        return None
+    details = error.details or {}
+    if details.get("status_code") != _HTTP_BAD_REQUEST:
+        return None
+    if details.get("dataverse_error_kind") != "unknown_property":
+        return None
+    return replace(dataverse_request, params={key: value for key, value in params.items() if key != "$expand"})
+
+
+def _note_omitted_expansions(result: dict[str, Any], dataverse_request: _DataverseRequest) -> dict[str, Any]:
+    """Record which expansions were dropped so a short answer is never mistaken for the whole one.
+
+    Without this an account with no ``opportunities`` key is indistinguishable from an
+    account with no opportunities.
+    """
+    omitted = _split_expand(str((dataverse_request.params or {}).get("$expand") or ""))
+    return {**result, "omitted_expansions": omitted} if omitted else result
+
+
 class DataverseAdapter(BaseMicrosoftAdapter):
     """Execute Dataverse operations against a trusted, policy-approved environment."""
 
@@ -430,7 +508,14 @@ class DataverseAdapter(BaseMicrosoftAdapter):
             raise MicrosoftAdapterError(msg, code=MicrosoftErrorCode.INVALID_INPUT)
 
         dataverse_request = operation.build_request(invoke_request.payload)
-        response = await self._send(operation_spec.operation, dataverse_request, access_token)
+        try:
+            response = await self._send(operation_spec.operation, dataverse_request, access_token)
+        except MicrosoftAdapterError as exc:
+            reduced_request = _without_rejected_expansions(dataverse_request, exc)
+            if reduced_request is None:
+                raise
+            response = await self._send(operation_spec.operation, reduced_request, access_token)
+            return _note_omitted_expansions(operation.build_result(response), dataverse_request)
         return operation.build_result(response)
 
     async def _send(self, operation: str, dataverse_request: _DataverseRequest, access_token: str) -> httpx.Response:
@@ -489,7 +574,60 @@ def _response_error_details(operation: str, response: httpx.Response) -> dict[st
         value = response.headers.get(header)
         if value:
             details[header.replace("-", "_")] = value
+    _add_error_details_from_body(details, response)
     return details
+
+
+def _add_error_details_from_body(details: dict[str, Any], response: httpx.Response) -> None:
+    """Carry Dataverse's own diagnosis of the failure into the connector error.
+
+    A status code alone cannot separate the failures that need completely different
+    responses: a 403 is "this user is not in the environment" or "this user lacks a
+    privilege", and a 400 is a wrong entity set, an unknown column, or a malformed filter.
+    Recording only the number made each of those the same opaque line, so diagnosing one
+    meant editing this file in a running container to print the body.
+
+    Only ``error.code`` and a kind matched from our own fixed vocabulary are carried, never
+    ``error.message``. This mirrors the Graph adapter, where the message is dropped because
+    it is free text that can quote request content back and prose cannot be reliably
+    redacted. Dataverse messages quote the offending fragment of the query, so the same rule
+    applies -- the code and the kind identify the fault without echoing anything the caller
+    sent.
+    """
+    try:
+        body = response.json()
+    except ValueError:
+        return
+    if not isinstance(body, Mapping):
+        return
+    error = body.get("error")
+    if not isinstance(error, Mapping):
+        return
+
+    code = error.get("code")
+    if code:
+        details["dataverse_error_code"] = str(code)[:_MAX_DATAVERSE_ERROR_CODE]
+
+    message = error.get("message")
+    kind = _dataverse_error_kind(message) if isinstance(message, str) else None
+    if kind is not None:
+        details["dataverse_error_kind"] = kind
+
+
+def _dataverse_error_kind(message: str) -> str | None:
+    """Classify a Dataverse failure message into our own bounded vocabulary.
+
+    Dataverse frequently answers with an empty ``error.code`` and puts the whole
+    explanation in the message, so a code-only record is often empty exactly when it is
+    most needed. Matching the prose here and emitting a fixed token keeps the diagnosis
+    while keeping the server's text -- and anything of the caller's it quotes -- inside
+    this module.
+    """
+    lowered = message.casefold()
+    for kind, markers in _DATAVERSE_ERROR_KINDS:
+        if any(marker in lowered for marker in markers):
+            return kind
+    return None
 
 
 __all__ = ["DataverseAdapter", "normalize_environment_url"]
