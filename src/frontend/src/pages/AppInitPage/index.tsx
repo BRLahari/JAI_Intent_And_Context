@@ -45,17 +45,16 @@ export function AppInitPage() {
   const isAuthReady = autoLogin === true || isAuthenticated;
 
   useGetVersionQuery({ enabled: isFetched });
-  const { isFetched: isConfigFetched } = useGetConfig({
-    enabled: isFetched && isAuthReady,
-  });
+  useGetConfig({ enabled: isFetched && isAuthReady });
   useGetGlobalVariables({ enabled: isFetched && isAuthReady });
   useGetTagsQuery({ enabled: isFetched && isAuthReady });
   useGetFoldersQuery({ enabled: isFetched && isAuthReady });
   // Gated like every other authenticated query above. Previously ungated, so `/login`
   // -- which renders under this component -- pulled every starter project before anyone
   // had signed in.
-  const { isFetched: isExamplesFetched, refetch: refetchExamples } =
-    useGetBasicExamplesQuery({ enabled: isFetched && isAuthReady });
+  const { isFetched: isExamplesFetched } = useGetBasicExamplesQuery({
+    enabled: isFetched && isAuthReady,
+  });
 
   // Update auth state when session data is available
   useEffect(() => {
@@ -78,10 +77,12 @@ export function AppInitPage() {
       refreshDiscordCount();
     }
 
-    if (isConfigFetched) {
-      refetchExamples();
-    }
-  }, [isFetched, isConfigFetched]);
+    // No refetch on config here. It existed because the examples query used to run
+    // before authentication and had to be redone once the authenticated config arrived.
+    // The query is now gated on `isFetched && isAuthReady` -- the same condition
+    // `useGetConfig` uses -- so the first fetch is already the authenticated one and a
+    // second is a straight duplicate of an 866 kB response.
+  }, [isFetched]);
 
   const isSessionReady = useMemo(
     () => isAuthenticated || autoLogin || isSessionFetched,
