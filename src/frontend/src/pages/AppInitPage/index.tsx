@@ -17,6 +17,7 @@ import useAuthStore from "@/stores/authStore";
 import { useDarkStore } from "@/stores/darkStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import { LoadingPage } from "../LoadingPage";
+import { isAppInitReady } from "./app-init-readiness";
 
 export function AppInitPage() {
   const refreshStars = useDarkStore((state) => state.refreshStars);
@@ -50,8 +51,11 @@ export function AppInitPage() {
   useGetGlobalVariables({ enabled: isFetched && isAuthReady });
   useGetTagsQuery({ enabled: isFetched && isAuthReady });
   useGetFoldersQuery({ enabled: isFetched && isAuthReady });
+  // Gated like every other authenticated query above. Previously ungated, so `/login`
+  // -- which renders under this component -- pulled every starter project before anyone
+  // had signed in.
   const { isFetched: isExamplesFetched, refetch: refetchExamples } =
-    useGetBasicExamplesQuery();
+    useGetBasicExamplesQuery({ enabled: isFetched && isAuthReady });
 
   // Update auth state when session data is available
   useEffect(() => {
@@ -89,7 +93,12 @@ export function AppInitPage() {
   // - We're already authenticated (so we skipped auto-login intentionally)
   const isAutoLoginComplete = isFetched || isAuthenticated;
 
-  const isReady = isAutoLoginComplete && isExamplesFetched && isSessionReady;
+  const isReady = isAppInitReady({
+    isAutoLoginComplete,
+    isSessionReady: Boolean(isSessionReady),
+    isAuthReady,
+    isExamplesFetched,
+  });
 
   return (
     <>
