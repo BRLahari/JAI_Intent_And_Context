@@ -259,7 +259,10 @@ export function WorkspaceTopBar({
           }}
           className="shrink-0 whitespace-nowrap"
         >
-          {run.display?.environmentChipText ?? run.environment}
+          {labeledMetric(
+            "Environment",
+            run.display?.environmentChipText ?? run.environment,
+          )}
         </TopBarPill>
         <TopBarPill
           theme={theme}
@@ -271,10 +274,10 @@ export function WorkspaceTopBar({
           className="shrink-0 whitespace-nowrap"
         >
           <IconLock theme={theme} className="mr-1.5" />
-          {run.display?.scopeChipText ?? run.scope}
+          {labeledMetric("Scope", run.display?.scopeChipText ?? run.scope)}
         </TopBarPill>
         <TopBarPill theme={theme} className="shrink-0 whitespace-nowrap">
-          {run.display?.tenantChipText ?? run.tenant}
+          {labeledMetric("Tenant", run.display?.tenantChipText ?? run.tenant)}
         </TopBarPill>
         <TopBarDivider theme={theme} />
         <TopBarPill

@@ -68,6 +68,24 @@ describe("WorkspaceTopBar", () => {
     },
   );
 
+  it("labels run context and explains missing environment and tenant values", () => {
+    render(
+      <WorkspaceTopBar
+        run={{
+          ...TEST_AGENT_WORKSPACE_RUN,
+          environment: "—",
+          scope: "user",
+          tenant: "—",
+          display: undefined,
+        }}
+        theme={workspaceDarkTheme}
+      />,
+    );
+    expect(screen.getByText("Environment · Not recorded")).toBeInTheDocument();
+    expect(screen.getByText("Scope · user")).toBeInTheDocument();
+    expect(screen.getByText("Tenant · Not recorded")).toBeInTheDocument();
+  });
+
   it("labels accumulated 24-hour tokens and never substitutes session usage while loading", () => {
     const { rerender } = render(
       <WorkspaceTopBar
@@ -483,7 +501,9 @@ describe("WorkspaceTopBar", () => {
 
     const front = screen.getByLabelText("Top bar run context");
     expect(front).toBeInTheDocument();
-    expect(within(front).getByText("PROD · us-east-1")).toBeInTheDocument();
+    expect(
+      within(front).getByText("Environment · PROD · us-east-1"),
+    ).toBeInTheDocument();
     expect(within(front).getByText("Cost (USD) · 0.014")).toBeInTheDocument();
     ["Plan", "Retrieve", "Reason", "Tool", "Validate", "Respond"].forEach(
       (label) => expect(within(front).getByText(label)).toBeInTheDocument(),
@@ -515,7 +535,7 @@ describe("WorkspaceTopBar", () => {
     expect(actionLockIcon.tagName.toLowerCase()).toBe("svg");
     expect(actionLockIcon.getAttribute("class") ?? "").not.toContain("mr-1.5");
 
-    const financeLabel = within(front).getByText("finance_ro");
+    const financeLabel = within(front).getByText("Scope · finance_ro");
     const financePill = financeLabel.closest("span") as HTMLElement;
     const financeLockIcon = within(financePill).getByTestId("icon-lock");
     expect(financeLockIcon.getAttribute("class") ?? "").toContain("mr-1.5");
