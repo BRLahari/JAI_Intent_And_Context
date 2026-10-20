@@ -41,6 +41,33 @@ describe("WorkspaceTopBar", () => {
     },
   );
 
+  it.each([
+    [0, "Normal", "success"],
+    [500000, "Elevated", "warning"],
+    [1000000, "High", "error"],
+  ] as const)(
+    "colors ten-minute usage of %s tokens as %s",
+    (tokens, level, color) => {
+      render(
+        <WorkspaceTopBar
+          run={TEST_AGENT_WORKSPACE_RUN}
+          theme={workspaceDarkTheme}
+          usageWindowOnly
+          tenMinuteTokens={tokens}
+        />,
+      );
+      const counter = screen.getByLabelText(
+        "Token consumption in the last 10 minutes",
+      );
+      expect(counter).toHaveStyle({ color: workspaceDarkTheme[color] });
+      expect(within(counter).getByText(level)).toBeInTheDocument();
+      expect(counter).toHaveAttribute(
+        "title",
+        expect.stringContaining("Refreshes every 10 minutes"),
+      );
+    },
+  );
+
   it("labels accumulated 24-hour tokens and never substitutes session usage while loading", () => {
     const { rerender } = render(
       <WorkspaceTopBar
@@ -266,12 +293,12 @@ describe("WorkspaceTopBar", () => {
       within(front).queryByText(summaryMergedRun.title),
     ).not.toBeInTheDocument();
     [
-      "step 6/9",
-      "00:01:42",
-      "∞ 1,024",
-      "p95 815ms",
+      "Steps · 6/9",
+      "Run time · 00:01:42",
+      "Events · 1,024",
+      "Latency (p95) · 815ms",
       "token 9,876",
-      "$ 12.34",
+      "Cost (USD) · 12.34",
     ].forEach((metricText) => {
       expect(within(front).getByText(metricText)).toBeInTheDocument();
     });
@@ -320,7 +347,9 @@ describe("WorkspaceTopBar", () => {
 
     const front = screen.getByLabelText("Top bar run context");
     expect(within(front).getByText("token 40K")).toBeInTheDocument();
-    expect(within(front).getByText("agent 6H:30M")).toBeInTheDocument();
+    expect(
+      within(front).getByText("Agent active · 24h 6H:30M"),
+    ).toBeInTheDocument();
     expect(within(front).queryByText("token 1.5K")).not.toBeInTheDocument();
     expect(within(front).queryByText("token 9,876")).not.toBeInTheDocument();
     expect(
@@ -398,7 +427,9 @@ describe("WorkspaceTopBar", () => {
 
     const front = screen.getByLabelText("Top bar run context");
     expect(within(front).getByText("token 0")).toBeInTheDocument();
-    expect(within(front).getByText("agent 0H:00M")).toBeInTheDocument();
+    expect(
+      within(front).getByText("Agent active · 24h 0H:00M"),
+    ).toBeInTheDocument();
   });
 
   it("uses custom usage window hours in the agent working time label", () => {
@@ -418,7 +449,7 @@ describe("WorkspaceTopBar", () => {
       within(screen.getByLabelText("Top bar run context")).getByLabelText(
         "Total Agent working time in the last 12 hours",
       ),
-    ).toHaveTextContent("agent 0H:01M");
+    ).toHaveTextContent("Agent active · 12h 0H:01M");
   });
 
   it("shows an em dash when no token usage or run token metrics are available", () => {
@@ -453,7 +484,7 @@ describe("WorkspaceTopBar", () => {
     const front = screen.getByLabelText("Top bar run context");
     expect(front).toBeInTheDocument();
     expect(within(front).getByText("PROD · us-east-1")).toBeInTheDocument();
-    expect(within(front).getByText("$ 0.014")).toBeInTheDocument();
+    expect(within(front).getByText("Cost (USD) · 0.014")).toBeInTheDocument();
     ["Plan", "Retrieve", "Reason", "Tool", "Validate", "Respond"].forEach(
       (label) => expect(within(front).getByText(label)).toBeInTheDocument(),
     );

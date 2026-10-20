@@ -571,3 +571,33 @@ async def test_flow_scope_verifies_access(db: AsyncSession) -> None:
     with pytest.raises(HTTPException) as exc_info:
         await _usage(db, user, flow_id=foreign_flow.id)
     assert exc_info.value.status_code in {403, 404}
+
+
+@pytest.mark.asyncio
+async def test_ten_minute_window_counts_only_recent_tokens(db: AsyncSession) -> None:
+    user = await _user(db, "ten-minute-user")
+    flow = await _flow(db, user)
+    run = _run(flow, user, started=NOW - timedelta(minutes=30), ended=NOW)
+    await _persist(db, run)
+    for minutes, tokens in [(15, 500), (5, 120)]:
+        await _persist(
+            db,
+            MessageTable(
+                flow_id=flow.id,
+                run_id=run.id,
+                session_id=run.session_id,
+                text="assistant",
+                sender="AI",
+                sender_name="Assistant",
+                timestamp=NOW - timedelta(minutes=minutes),
+                properties={"usage": {"total_tokens": tokens}},
+                files=[],
+                content_blocks=[],
+                category="message",
+            ),
+        )
+    usage = await _usage(db, user, window_minutes=10)
+    assert usage.total_tokens == 120
+    assert usage.window_start == NOW - timedelta(minutes=10)
+    assert usage.window_minutes == 10
+    assert (await _usage(db, user)).total_tokens == 620

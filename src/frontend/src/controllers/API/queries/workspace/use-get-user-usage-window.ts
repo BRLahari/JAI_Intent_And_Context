@@ -28,6 +28,7 @@ export interface GetWorkspaceUserUsageWindowParams {
   sourceFlowId?: string;
   flowId?: string;
   windowHours?: number;
+  windowMinutes?: number;
 }
 
 export const useGetWorkspaceUserUsageWindow: useQueryFunctionType<
@@ -45,7 +46,9 @@ export const useGetWorkspaceUserUsageWindow: useQueryFunctionType<
           : `${getURL("WORKSPACE")}/usage/window`,
         {
           params: {
-            window_hours: windowHours,
+            ...(params.windowMinutes === undefined
+              ? { window_hours: windowHours }
+              : { window_minutes: params.windowMinutes }),
             ...(params.sourceFlowId || !params.flowId
               ? {}
               : { flow_id: params.flowId }),
@@ -61,7 +64,9 @@ export const useGetWorkspaceUserUsageWindow: useQueryFunctionType<
         "useGetWorkspaceUserUsageWindow",
         params.sourceFlowId ?? null,
         params.flowId ?? null,
-        windowHours,
+        ...(params.windowMinutes === undefined
+          ? [windowHours]
+          : ["minutes", params.windowMinutes]),
       ],
       getWorkspaceUserUsageWindowFn,
       {

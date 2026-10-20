@@ -28,6 +28,7 @@ type WorkspaceTopBarProps = {
   isStopLoading?: boolean;
   sessionTokenUsage?: ConversationTokenUsageSummary;
   usageWindowOnly?: boolean;
+  tenMinuteTokens?: number;
   usageWindowSummary?: {
     totalTokens: number;
     agentWorkingTimeMs: number;
@@ -50,6 +51,14 @@ type WorkspaceTopBarProps = {
   onOpenNotifications?: () => void;
   isNotificationsDisabled?: boolean;
 };
+function labeledMetric(
+  label: string,
+  value: string | undefined,
+  prefix?: RegExp,
+) {
+  const clean = value?.replace(prefix ?? /^$/, "").trim();
+  return `${label} · ${!clean || clean === "—" ? "Not recorded" : clean}`;
+}
 const NOOP = () => {};
 const TOKEN_METRIC_LABEL = "token";
 // Display thresholds for accumulated tokens; these do not enforce a quota.
@@ -124,6 +133,7 @@ export function WorkspaceTopBar({
   sessionTokenUsage,
   usageWindowOnly = false,
   usageWindowSummary,
+  tenMinuteTokens,
   isRunningPrompt = false,
   approvalPendingCount,
   notificationAttentionCount,
@@ -209,6 +219,20 @@ export function WorkspaceTopBar({
     tokenUsageLevel === "High"
       ? theme.error
       : tokenUsageLevel === "Elevated"
+        ? theme.warning
+        : theme.success;
+  const tenMinuteLevel =
+    tenMinuteTokens === undefined
+      ? undefined
+      : tenMinuteTokens >= TOKEN_USAGE_HIGH
+        ? "High"
+        : tenMinuteTokens >= TOKEN_USAGE_ELEVATED
+          ? "Elevated"
+          : "Normal";
+  const tenMinuteColor =
+    tenMinuteLevel === "High"
+      ? theme.error
+      : tenMinuteLevel === "Elevated"
         ? theme.warning
         : theme.success;
   const tokenUsageTitle = `Accumulated token consumption across all your runs in the last ${usageWindowHours} hours`;
@@ -298,26 +322,39 @@ export function WorkspaceTopBar({
           theme={theme}
           className="h-5 shrink-0 whitespace-nowrap rounded px-1.5 text-[10px]"
         >
-          {run.display?.metricsText?.step ??
-            `step ${run.currentStep}/${run.totalSteps}`}
+          {labeledMetric(
+            "Steps",
+            run.display?.metricsText?.step ??
+              `${run.currentStep}/${run.totalSteps}`,
+            /^step\s*/i,
+          )}
         </TopBarPill>
         <TopBarPill
           theme={theme}
           className="h-5 shrink-0 whitespace-nowrap rounded px-1.5 text-[10px]"
         >
-          {run.display?.metricsText?.elapsed ?? run.startedAt}
+          {labeledMetric("Run time", run.display?.metricsText?.elapsed)}
         </TopBarPill>
         <TopBarPill
           theme={theme}
           className="h-5 shrink-0 whitespace-nowrap rounded px-1.5 text-[10px]"
         >
-          {run.display?.metricsText?.events ?? `∞ ${run.metrics.eventCount}`}
+          {labeledMetric(
+            "Events",
+            run.display?.metricsText?.events ?? String(run.metrics.eventCount),
+            /^∞\s*/,
+          )}
         </TopBarPill>
         <TopBarPill
           theme={theme}
           className="h-5 shrink-0 whitespace-nowrap rounded px-1.5 text-[10px]"
         >
-          {run.display?.metricsText?.p95 ?? `p95 ${run.metrics.p95Ms}ms`}
+          {labeledMetric(
+            "Latency (p95)",
+            run.display?.metricsText?.p95 ??
+              (run.metrics.p95Ms > 0 ? `${run.metrics.p95Ms}ms` : undefined),
+            /^p95\s*/i,
+          )}
         </TopBarPill>
         <TopBarPill
           theme={theme}
@@ -366,6 +403,48 @@ export function WorkspaceTopBar({
             </span>
           )}
         </TopBarPill>
+        {usageWindowOnly && (
+          <TopBarPill
+            theme={theme}
+            className="h-5 shrink-0 whitespace-nowrap rounded px-1.5 text-[10px]"
+            ariaLabel="Token consumption in the last 10 minutes"
+            title="Accumulated tokens across all your runs in the rolling last 10 minutes. Refreshes every 10 minutes. Green: below 500,000. Amber: 500,000–999,999. Red: 1,000,000 or more. Display thresholds; not a quota."
+            style={
+              tenMinuteLevel
+                ? {
+                    color: tenMinuteColor,
+                    backgroundColor:
+                      tenMinuteLevel === "High"
+                        ? theme.surfaceError
+                        : tenMinuteLevel === "Elevated"
+                          ? theme.surfaceWarning
+                          : theme.surfaceGreen,
+                    borderColor:
+                      tenMinuteLevel === "High"
+                        ? theme.surfaceErrorBorder
+                        : tenMinuteLevel === "Elevated"
+                          ? theme.warningBorder
+                          : theme.successBorder,
+                  }
+                : undefined
+            }
+          >
+            Tokens · 10m{" "}
+            {tenMinuteTokens === undefined
+              ? "—"
+              : formatTokenCount(tenMinuteTokens) || "0"}
+            {tenMinuteLevel && (
+              <span className="ml-1.5 inline-flex items-center gap-1 text-[9px] font-semibold">
+                <span
+                  aria-hidden="true"
+                  className="inline-block size-1.5 rounded-full"
+                  style={{ backgroundColor: tenMinuteColor }}
+                />
+                {tenMinuteLevel}
+              </span>
+            )}
+          </TopBarPill>
+        )}
         <TopBarPill
           theme={theme}
           className="h-5 shrink-0 whitespace-nowrap rounded px-1.5 text-[10px]"
@@ -373,14 +452,21 @@ export function WorkspaceTopBar({
           title={usageWindowTitle}
         >
           {usageWindowSummary
-            ? `agent ${formatAgentWorkingTime(usageWindowSummary.agentWorkingTimeMs)}`
-            : "agent —"}
+            ? `Agent active · ${usageWindowHours}h ${formatAgentWorkingTime(usageWindowSummary.agentWorkingTimeMs)}`
+            : "Agent active · 24h Loading…"}
         </TopBarPill>
         <TopBarPill
           theme={theme}
           className="h-5 shrink-0 whitespace-nowrap rounded px-1.5 text-[10px]"
         >
-          {run.display?.metricsText?.cost ?? `$ ${run.metrics.costUsd}`}
+          {labeledMetric(
+            "Cost (USD)",
+            run.display?.metricsText?.cost ??
+              (run.metrics.costUsd > 0
+                ? String(run.metrics.costUsd)
+                : undefined),
+            /^\$\s*/,
+          )}
         </TopBarPill>
         <TopBarDivider theme={theme} />
       </div>

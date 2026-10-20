@@ -95,4 +95,17 @@ describe("useGetWorkspaceUserUsageWindow", () => {
       }),
     );
   });
+  it("requests a separate rolling ten-minute window", async () => {
+    mockApiGet.mockResolvedValue({ data: { totalTokens: 120 } });
+    const result = useGetWorkspaceUserUsageWindow({ windowMinutes: 10 });
+    await (result as unknown as { queryFn: QueryFn }).queryFn();
+    expect(mockApiGet).toHaveBeenCalledWith("/api/v1/workspace/usage/window", {
+      params: { window_minutes: 10 },
+    });
+    expect(mockQuery).toHaveBeenCalledWith(
+      ["useGetWorkspaceUserUsageWindow", null, null, "minutes", 10],
+      expect.any(Function),
+      expect.any(Object),
+    );
+  });
 });

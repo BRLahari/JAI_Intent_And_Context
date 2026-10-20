@@ -1426,14 +1426,18 @@ class WorkspaceRunService:
         current_user: User,
         *,
         window_hours: int = 24,
+        window_minutes: int | None = None,
         flow_id: UUID | None = None,
         source_flow_id: UUID | None = None,
         now: datetime | None = None,
     ) -> WorkspaceUserUsageWindowResponse:
         """Aggregate the current user's read-only Agent Workspace usage over a rolling UTC window."""
         safe_window_hours = min(168, max(1, int(window_hours or 24)))
+        safe_window_minutes = (
+            min(10080, max(1, window_minutes)) if window_minutes is not None else safe_window_hours * 60
+        )
         window_end = WorkspaceRunService._normalize_usage_window_now(now)
-        window_start = window_end - timedelta(hours=safe_window_hours)
+        window_start = window_end - timedelta(minutes=safe_window_minutes)
 
         scope: Literal["global", "flow", "shared_flow"]
         resolved_flow_id: UUID | None = flow_id
@@ -1641,7 +1645,8 @@ class WorkspaceRunService:
         return WorkspaceUserUsageWindowResponse(
             window_start=window_start,
             window_end=window_end,
-            window_hours=safe_window_hours,
+            window_hours=safe_window_minutes / 60,
+            window_minutes=safe_window_minutes,
             total_tokens=total_tokens,
             agent_working_time_ms=agent_working_time_ms,
             run_count=len(candidate_runs),

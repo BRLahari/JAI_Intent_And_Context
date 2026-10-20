@@ -443,6 +443,18 @@ export function AgentWorkspacePageContainer() {
     },
   );
 
+  const tenMinuteUsageQuery = useGetWorkspaceUserUsageWindow(
+    { windowMinutes: 10 },
+    {
+      enabled: conversationMessagesQuery.identity.isAuthenticatedUser,
+      refetchOnWindowFocus: false,
+      retry: false,
+      refetchInterval: 10 * 60_000,
+      refetchIntervalInBackground: true,
+      staleTime: 10 * 60_000,
+    },
+  );
+
   const { selectedSessionRef, workspaceRunsByIdRef } = useWorkspaceRunCache({
     selectedSession,
     workspaceRunsById,
@@ -2036,6 +2048,7 @@ export function AgentWorkspacePageContainer() {
               sessionTokenUsage={selectedSessionTokenUsage}
               usageWindowOnly
               usageWindowSummary={usageWindowQuery.data}
+              tenMinuteTokens={tenMinuteUsageQuery.data?.totalTokens}
             />
           )}
           {runActionError ? (

@@ -64,7 +64,8 @@ def _default_run_header_chip_values() -> dict[str, str]:
 class WorkspaceUserUsageWindowResponse(WorkspaceReadSchema):
     window_start: datetime.datetime
     window_end: datetime.datetime
-    window_hours: int = 24
+    window_hours: float = 24
+    window_minutes: int = 1440
     total_tokens: int = 0
     agent_working_time_ms: int = 0
     run_count: int = 0
