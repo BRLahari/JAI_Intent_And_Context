@@ -28,7 +28,10 @@ export const applyWorkspaceRunEventReduction = (
 
   if (
     !runId ||
-    (!reduction.status && !reduction.traceEvent && !reduction.session?.title)
+    (!reduction.status &&
+      !reduction.traceEvent &&
+      !reduction.session?.title &&
+      !reduction.stages)
   ) {
     return currentRuns;
   }
@@ -61,6 +64,14 @@ export const applyWorkspaceRunEventReduction = (
 
     if (run && run.title !== reduction.session.title) {
       nextRun = { ...run, title: reduction.session.title };
+      didChange = true;
+    }
+  }
+
+  if (reduction.stages) {
+    const run = getNextRun();
+    if (run) {
+      nextRun = { ...run, stages: reduction.stages };
       didChange = true;
     }
   }
@@ -187,10 +198,14 @@ const getBranchRunId = (
   asString(envelope.branch_run_id);
 
 const getStatus = (payload: Record<string, unknown>, type?: string) => {
+  const nested = asRecord(payload.payload);
   const explicitStatus =
     asWorkspaceRunStatus(payload.status) ??
     asWorkspaceRunStatus(payload.runStatus) ??
-    asWorkspaceRunStatus(payload.run_status);
+    asWorkspaceRunStatus(payload.run_status) ??
+    asWorkspaceRunStatus(nested.status) ??
+    asWorkspaceRunStatus(nested.runStatus) ??
+    asWorkspaceRunStatus(nested.run_status);
 
   if (explicitStatus) {
     return explicitStatus;
@@ -395,6 +410,7 @@ export const reduceWorkspaceRunEvent = (
     payload,
   };
 
+  const taskStages = payload.stages ?? asRecord(payload.payload).stages;
   switch (type) {
     case "run.branched":
     case "run.branch.created":
@@ -403,10 +419,30 @@ export const reduceWorkspaceRunEvent = (
         shouldRefetchRunDetail: !!runId,
         shouldRefetchSharedSessions: true,
       };
-    case "run.created":
     case "run.stage.updated":
       return {
         ...base,
+        stages: Array.isArray(taskStages)
+          ? taskStages.filter(
+              (stage): stage is AgentWorkspaceRun["stages"][number] => {
+                const task = asRecord(stage);
+                return (
+                  typeof task.id === "string" &&
+                  typeof task.label === "string" &&
+                  ["DONE", "ACTIVE", "PENDING", "BLOCKED"].includes(
+                    String(task.status),
+                  )
+                );
+              },
+            )
+          : undefined,
+        shouldRefetchRunDetail: !!runId,
+        shouldRefetchTopBar: !!runId,
+      };
+    case "run.created":
+      return {
+        ...base,
+        status: getStatus(payload, type),
         shouldRefetchRunDetail: !!runId,
         shouldRefetchTopBar: !!runId,
       };

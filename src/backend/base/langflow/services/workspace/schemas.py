@@ -143,6 +143,7 @@ class WorkspaceRunStageRead(WorkspaceReadSchema):
     position: int
     started_at: datetime.datetime | None = None
     completed_at: datetime.datetime | None = None
+    task_label: str | None = None
 
 
 class WorkspaceToolChoiceRead(WorkspaceReadSchema):

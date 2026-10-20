@@ -1,13 +1,211 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
 import { TEST_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { workspaceDarkTheme, workspaceLightTheme } from "../theme";
 import { WorkspaceTopBar } from "./WorkspaceTopBar";
 
 describe("WorkspaceTopBar", () => {
+  it.each([
+    [0, "Normal", "success"],
+    [499999, "Normal", "success"],
+    [500000, "Elevated", "warning"],
+    [999999, "Elevated", "warning"],
+    [1000000, "High", "error"],
+  ] as const)(
+    "colors accumulated usage of %s tokens as %s",
+    (totalTokens, level, color) => {
+      render(
+        <WorkspaceTopBar
+          run={TEST_AGENT_WORKSPACE_RUN}
+          theme={workspaceDarkTheme}
+          usageWindowOnly
+          usageWindowSummary={{
+            totalTokens,
+            agentWorkingTimeMs: 0,
+            windowHours: 24,
+          }}
+        />,
+      );
+      const counter = screen.getByLabelText(
+        "Accumulated token consumption across all your runs in the last 24 hours",
+      );
+      expect(counter).toHaveStyle({ color: workspaceDarkTheme[color] });
+      expect(within(counter).getByText(level)).toBeInTheDocument();
+      expect(counter).toHaveAttribute(
+        "title",
+        expect.stringContaining("Red: 1,000,000 or more"),
+      );
+    },
+  );
+
+  it("labels accumulated 24-hour tokens and never substitutes session usage while loading", () => {
+    const { rerender } = render(
+      <WorkspaceTopBar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        usageWindowOnly
+      />,
+    );
+    const counter = screen.getByLabelText(
+      "Accumulated token consumption across all your runs in the last 24 hours",
+    );
+    expect(counter).toHaveTextContent("Tokens · 24h —");
+    rerender(
+      <WorkspaceTopBar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        usageWindowOnly
+        usageWindowSummary={{
+          totalTokens: 0,
+          agentWorkingTimeMs: 0,
+          windowHours: 24,
+        }}
+      />,
+    );
+    expect(counter).toHaveTextContent("Tokens · 24h 0");
+    rerender(
+      <WorkspaceTopBar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        usageWindowOnly
+        usageWindowSummary={{
+          totalTokens: 15000,
+          agentWorkingTimeMs: 0,
+          windowHours: 24,
+        }}
+      />,
+    );
+    expect(counter).toHaveTextContent("Tokens · 24h 15K");
+  });
+
+  it("holds new completion green for five seconds, then clears to No task", () => {
+    jest.useFakeTimers();
+    try {
+      const { rerender } = render(
+        <WorkspaceTopBar
+          run={TEST_AGENT_WORKSPACE_RUN}
+          theme={workspaceDarkTheme}
+        />,
+      );
+      const completed = {
+        ...TEST_AGENT_WORKSPACE_RUN,
+        status: "COMPLETED" as const,
+        stages: TEST_AGENT_WORKSPACE_RUN.stages.map((stage) => ({
+          ...stage,
+          status: "DONE" as const,
+        })),
+      };
+      rerender(<WorkspaceTopBar run={completed} theme={workspaceDarkTheme} />);
+      expect(screen.getByText("COMPLETED")).toBeInTheDocument();
+      expect(screen.getByLabelText("Plan stage, done")).toBeInTheDocument();
+      act(() => {
+        jest.advanceTimersByTime(4999);
+      });
+      expect(screen.getByLabelText("Plan stage, done")).toBeInTheDocument();
+      rerender(
+        <WorkspaceTopBar run={{ ...completed }} theme={workspaceDarkTheme} />,
+      );
+      act(() => {
+        jest.advanceTimersByTime(1);
+      });
+      expect(screen.getByText("No task")).toBeInTheDocument();
+      expect(screen.getByLabelText("Plan stage, pending")).toBeInTheDocument();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("restores running stages if another task starts during the green hold", () => {
+    jest.useFakeTimers();
+    try {
+      const { rerender } = render(
+        <WorkspaceTopBar
+          run={TEST_AGENT_WORKSPACE_RUN}
+          theme={workspaceDarkTheme}
+        />,
+      );
+      rerender(
+        <WorkspaceTopBar
+          run={{ ...TEST_AGENT_WORKSPACE_RUN, status: "COMPLETED" }}
+          theme={workspaceDarkTheme}
+        />,
+      );
+      expect(screen.getByText("COMPLETED")).toBeInTheDocument();
+      rerender(
+        <WorkspaceTopBar
+          run={TEST_AGENT_WORKSPACE_RUN}
+          theme={workspaceDarkTheme}
+        />,
+      );
+      expect(screen.getByLabelText("Tool stage, active")).toBeInTheDocument();
+      act(() => {
+        jest.advanceTimersByTime(5000);
+      });
+      expect(screen.queryByText("No task")).not.toBeInTheDocument();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it.each(["COMPLETED", "FAILED", "PENDING"] as const)(
+    "shows No task and hollow stages for an idle %s run",
+    (status) => {
+      const run = {
+        ...TEST_AGENT_WORKSPACE_RUN,
+        status,
+        stages: TEST_AGENT_WORKSPACE_RUN.stages.map((stage) => ({
+          ...stage,
+          status: "DONE" as const,
+        })),
+      };
+      const { container } = render(
+        <WorkspaceTopBar run={run} theme={workspaceDarkTheme} />,
+      );
+      expect(screen.getByText("No task")).toBeInTheDocument();
+      for (const label of [
+        "Plan",
+        "Retrieve",
+        "Reason",
+        "Tool",
+        "Validate",
+        "Respond",
+      ]) {
+        expect(
+          screen.getByLabelText(`${label} stage, pending`),
+        ).toBeInTheDocument();
+      }
+      expect(
+        container.querySelectorAll(".workspace-stage-liquid"),
+      ).toHaveLength(0);
+      container
+        .querySelectorAll(".workspace-stage-fill")
+        .forEach((fill) => expect(fill).toHaveStyle({ width: "0%" }));
+      expect(screen.queryByText("✓")).not.toBeInTheDocument();
+      expect(run.stages.every((stage) => stage.status === "DONE")).toBe(true);
+    },
+  );
+
+  it("shows No task for an empty local shell and restores live stages when work begins", () => {
+    const { rerender } = render(
+      <WorkspaceTopBar
+        run={{ ...TEST_AGENT_WORKSPACE_RUN, stages: [] }}
+        theme={workspaceDarkTheme}
+      />,
+    );
+    expect(screen.getByText("No task")).toBeInTheDocument();
+    rerender(
+      <WorkspaceTopBar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+      />,
+    );
+    expect(screen.queryByText("No task")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Tool stage, active")).toBeInTheDocument();
+  });
+
   it("renders summary-derived approvals, notifications, ordered stages, and formatted metrics", () => {
     const summaryMergedRun = {
       ...TEST_AGENT_WORKSPACE_RUN,

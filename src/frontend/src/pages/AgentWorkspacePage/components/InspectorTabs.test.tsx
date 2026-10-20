@@ -1,9 +1,44 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 
 import { workspaceLightTheme } from "../theme";
 import { InspectorTabs } from "./InspectorTabs";
 
 describe("InspectorTabs", () => {
+  it("cancels wheel scrolling only when the tab strip can move, and removes its listener", () => {
+    const { unmount } = render(
+      <InspectorTabs
+        activeTab="overview"
+        onTabChange={jest.fn()}
+        theme={workspaceLightTheme}
+      />,
+    );
+    const strip = screen.getByRole("tablist").parentElement!;
+    Object.defineProperties(strip, {
+      scrollWidth: { value: 500 },
+      clientWidth: { value: 200 },
+    });
+    const wheel = (deltaY: number, ctrlKey = false) => {
+      const event = new WheelEvent("wheel", {
+        deltaY,
+        ctrlKey,
+        bubbles: true,
+        cancelable: true,
+      });
+      strip.dispatchEvent(event);
+      return event;
+    };
+    expect(wheel(50).defaultPrevented).toBe(true);
+    expect(strip.scrollLeft).toBe(50);
+    expect(wheel(50, true).defaultPrevented).toBe(false);
+    expect(strip.scrollLeft).toBe(50);
+    wheel(500);
+    expect(strip.scrollLeft).toBe(300);
+    expect(wheel(50).defaultPrevented).toBe(false);
+    unmount();
+    expect(wheel(-50).defaultPrevented).toBe(false);
+    expect(strip.scrollLeft).toBe(300);
+  });
+
   it("shows the visible inspector tabs, selects overview, and renders orange guardrails dot", () => {
     render(
       <InspectorTabs
@@ -20,6 +55,27 @@ describe("InspectorTabs", () => {
 
     const tabs = screen.getAllByRole("tab");
     expect(tabs).toHaveLength(6);
+    expect(tabs.map((tab) => tab.textContent)).toEqual([
+      "Overview",
+      "Evidence",
+      "Trace",
+      "Ops",
+      "Guardrails",
+      "Memory",
+    ]);
+    const strip = screen.getByLabelText("Scroll inspector tabs");
+    const scrollBy = jest.fn();
+    Object.defineProperty(strip, "scrollBy", { value: scrollBy });
+    fireEvent.click(screen.getByRole("button", { name: "Scroll tabs right" }));
+    expect(scrollBy).toHaveBeenLastCalledWith({
+      left: 180,
+      behavior: "smooth",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Scroll tabs left" }));
+    expect(scrollBy).toHaveBeenLastCalledWith({
+      left: -180,
+      behavior: "smooth",
+    });
 
     const overviewTab = screen.getByRole("tab", { name: "Overview" });
     expect(overviewTab).toHaveAttribute("aria-selected", "true");

@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import {
   type ComponentProps,
   type Dispatch,
@@ -50,6 +56,58 @@ const renderPromptInput = (
   );
 
 describe("WorkspacePromptInput", () => {
+  it("clears immediately on Send and keeps a new draft when execution finishes", async () => {
+    let finish!: (accepted: boolean) => void;
+    const onSubmitPrompt = jest.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    renderPromptInput({ onSubmitPrompt });
+    const textarea = screen.getByRole("textbox", {
+      name: "Continue run prompt",
+    });
+    fireEvent.change(textarea, { target: { value: "First question" } });
+    fireEvent.click(screen.getByTestId("workspace-prompt-send"));
+    expect(textarea).toHaveValue("");
+    expect(onSubmitPrompt).toHaveBeenCalledWith(
+      expect.objectContaining({ text: "First question" }),
+    );
+    fireEvent.change(textarea, { target: { value: "Next question" } });
+    await act(async () => {
+      finish(true);
+    });
+    expect(textarea).toHaveValue("Next question");
+  });
+
+  it("restores a failed draft only if the composer is still empty", async () => {
+    let finish!: (accepted: boolean) => void;
+    const onSubmitPrompt = jest.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    renderPromptInput({ onSubmitPrompt });
+    const textarea = screen.getByRole("textbox", {
+      name: "Continue run prompt",
+    });
+    fireEvent.change(textarea, { target: { value: "Retry this" } });
+    fireEvent.click(screen.getByTestId("workspace-prompt-send"));
+    expect(textarea).toHaveValue("");
+    await act(async () => {
+      finish(false);
+    });
+    expect(textarea).toHaveValue("Retry this");
+    fireEvent.click(screen.getByTestId("workspace-prompt-send"));
+    fireEvent.change(textarea, { target: { value: "Keep my new draft" } });
+    await act(async () => {
+      finish(false);
+    });
+    expect(textarea).toHaveValue("Keep my new draft");
+  });
+
   beforeEach(() => {
     jest.clearAllMocks();
     mockUseGetWorkspaceEvidenceScopes.mockReturnValue({

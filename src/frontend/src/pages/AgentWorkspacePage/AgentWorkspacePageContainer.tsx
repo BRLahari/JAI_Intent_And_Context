@@ -324,8 +324,8 @@ export function AgentWorkspacePageContainer() {
   const createRunGuardTimeoutRef = useRef<number | undefined>(undefined);
   const consoleEventsRefetchRef = useRef(() => undefined);
   const usageWindowQueryKey = useMemo(
-    () => ["useGetWorkspaceUserUsageWindow", sourceFlowId ?? null, null, 24],
-    [sourceFlowId],
+    () => ["useGetWorkspaceUserUsageWindow", null, null, 24],
+    [],
   );
   const invalidateUsageWindowQuery = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: usageWindowQueryKey });
@@ -433,19 +433,13 @@ export function AgentWorkspacePageContainer() {
 
   const usageWindowQuery = useGetWorkspaceUserUsageWindow(
     {
-      sourceFlowId: sourceFlowId ?? undefined,
       windowHours: 24,
     },
     {
-      enabled: Boolean(sourceFlowId) && sharedPersistenceMode === "available",
+      enabled: conversationMessagesQuery.identity.isAuthenticatedUser,
       refetchOnWindowFocus: false,
       retry: false,
-      refetchInterval: (query) => {
-        const activeRunCount = (
-          query.state.data as { activeRunCount?: number } | undefined
-        )?.activeRunCount;
-        return activeRunCount && activeRunCount > 0 ? 60_000 : false;
-      },
+      refetchInterval: 60_000,
     },
   );
 
@@ -779,7 +773,10 @@ export function AgentWorkspacePageContainer() {
 
       if (
         eventRunId &&
-        (reduction.status || reduction.traceEvent || reduction.session?.title)
+        (reduction.status ||
+          reduction.traceEvent ||
+          reduction.session?.title ||
+          reduction.stages)
       ) {
         setWorkspaceRunsById((currentRuns) =>
           applyWorkspaceRunEventReduction(currentRuns, reduction, (runId) =>
@@ -2037,11 +2034,8 @@ export function AgentWorkspacePageContainer() {
               isStopDisabled={isStopDisabled}
               isStopLoading={isStopLoading}
               sessionTokenUsage={selectedSessionTokenUsage}
-              usageWindowSummary={
-                sharedPersistenceMode === "available"
-                  ? usageWindowQuery.data
-                  : undefined
-              }
+              usageWindowOnly
+              usageWindowSummary={usageWindowQuery.data}
             />
           )}
           {runActionError ? (

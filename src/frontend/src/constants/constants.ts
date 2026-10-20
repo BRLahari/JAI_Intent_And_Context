@@ -826,6 +826,8 @@ export const AUTHORIZED_DUPLICATE_REQUESTS = [
   // must not cancel these workspace endpoints.
   "/workspace/runs/",
   "/workspace/shared/flows/",
+  // Conversation history also refreshes after workspace stream events.
+  "/monitor/messages/shared",
 ];
 
 export const BROKEN_EDGES_WARNING =

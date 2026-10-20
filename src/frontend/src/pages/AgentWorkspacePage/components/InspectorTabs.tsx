@@ -1,4 +1,4 @@
-import { useRef, type ComponentType, type WheelEventHandler } from "react";
+import { useEffect, useRef, type ComponentType } from "react";
 import { Activity, FileText, Info, Shield } from "lucide-react";
 
 import { INSPECTOR_VISIBLE_TABS, WORKSPACE_TAB_LABELS } from "../constants";
@@ -36,28 +36,63 @@ export function InspectorTabs({
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  const onWheel: WheelEventHandler<HTMLDivElement> = (event) => {
+  useEffect(() => {
     const container = scrollRef.current;
     if (!container) return;
 
-    const hasHorizontalIntent = Math.abs(event.deltaX) > Math.abs(event.deltaY);
-    const delta = hasHorizontalIntent ? event.deltaX : event.deltaY;
+    const onWheel = (event: WheelEvent) => {
+      // Preserve browser zoom and let the page scroll at either boundary.
+      if (event.ctrlKey) return;
+      const hasHorizontalIntent =
+        Math.abs(event.deltaX) > Math.abs(event.deltaY);
+      const delta = hasHorizontalIntent ? event.deltaX : event.deltaY;
+      const pixels =
+        delta *
+        (event.deltaMode === 1
+          ? 16
+          : event.deltaMode === 2
+            ? container.clientWidth
+            : 1);
+      const next = Math.max(
+        0,
+        Math.min(
+          container.scrollWidth - container.clientWidth,
+          container.scrollLeft + pixels,
+        ),
+      );
+      if (next === container.scrollLeft || !event.cancelable) return;
 
-    if (delta === 0) return;
-
-    event.preventDefault();
-    container.scrollLeft += delta;
-  };
+      event.preventDefault();
+      container.scrollLeft = next;
+    };
+    // React delegates wheel events using a passive listener, which cannot
+    // cancel native scrolling. This listener explicitly opts out.
+    container.addEventListener("wheel", onWheel, { passive: false });
+    return () => container.removeEventListener("wheel", onWheel);
+  }, []);
 
   return (
     <div
-      className="relative h-[39px] border-b"
+      className="relative flex h-[45px] min-w-0 items-center border-b"
       style={{ borderColor: theme.panelBorder, backgroundColor: theme.panelBg }}
     >
+      <button
+        type="button"
+        aria-label="Scroll tabs left"
+        title="Scroll tabs left"
+        className="h-full w-6 shrink-0 text-lg"
+        style={{ color: theme.textSecondary }}
+        onClick={() =>
+          scrollRef.current?.scrollBy({ left: -180, behavior: "smooth" })
+        }
+      >
+        ‹
+      </button>
       <div
         ref={scrollRef}
-        onWheel={onWheel}
-        className="agent-workspace-hide-scrollbar h-full min-w-0 overflow-x-auto overflow-y-hidden"
+        className="h-full min-w-0 flex-1 overflow-x-auto overflow-y-hidden [scrollbar-width:thin]"
+        tabIndex={0}
+        aria-label="Scroll inspector tabs"
       >
         <div
           aria-label="Run inspector tabs"
@@ -107,6 +142,18 @@ export function InspectorTabs({
           })}
         </div>
       </div>
+      <button
+        type="button"
+        aria-label="Scroll tabs right"
+        title="Scroll tabs right"
+        className="h-full w-6 shrink-0 text-lg"
+        style={{ color: theme.textSecondary }}
+        onClick={() =>
+          scrollRef.current?.scrollBy({ left: 180, behavior: "smooth" })
+        }
+      >
+        ›
+      </button>
     </div>
   );
 }

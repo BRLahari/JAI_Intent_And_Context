@@ -102,6 +102,8 @@ export const mergeWorkspaceRunTopBarSummary = (
       id: stage.id,
       label: stage.label,
       status: asStepStatus(stage.status),
+      taskLabel: existingRun.stages.find((task) => task.id === stage.id)
+        ?.taskLabel,
     })),
     metrics: {
       ...existingRun.metrics,

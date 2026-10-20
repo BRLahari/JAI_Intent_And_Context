@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import type { ConversationMessage } from "../../contracts/conversationTypes";
 import { ConversationTimeline } from "../ConversationTimeline";
 
@@ -328,7 +334,7 @@ describe("ConversationTimeline", () => {
     expect(screen.queryByText("Machine")).not.toBeInTheDocument();
   });
 
-  it("does not render message-level metadata duration and usage", () => {
+  it("renders per-response duration in seconds and measured token usage", () => {
     render(
       <ConversationTimeline
         messages={[
@@ -342,8 +348,13 @@ describe("ConversationTimeline", () => {
       />,
     );
 
-    expect(screen.queryByTestId("chat-message-token-usage")).not.toBeInTheDocument();
-    expect(screen.queryByText("2.5s")).not.toBeInTheDocument();
+    expect(screen.getByText("Time · 2.5s")).toBeInTheDocument();
+    expect(screen.getByText("37 tokens · Normal")).toBeInTheDocument();
+    const usage = screen.getByLabelText("Response usage");
+    const body = screen.getByTestId("workspace-message-body");
+    expect(
+      usage.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it("filters tool debug and trace payloads from the main timeline", () => {
@@ -408,7 +419,9 @@ describe("ConversationTimeline", () => {
     const messages = screen.getAllByTestId("workspace-message");
     expect(messages[0]).toHaveClass("group", "relative");
 
-    const actionWrappers = screen.getAllByTestId("conversation-message-actions");
+    const actionWrappers = screen.getAllByTestId(
+      "conversation-message-actions",
+    );
     expect(actionWrappers[0]).not.toHaveClass("invisible");
     expect(actionWrappers[0]).toHaveClass(
       "opacity-0",
@@ -440,7 +453,9 @@ describe("ConversationTimeline", () => {
             contentBlocks: [
               {
                 title: "Agent Steps",
-                contents: [{ type: "text", text: "File 'secret.md' contents:" }],
+                contents: [
+                  { type: "text", text: "File 'secret.md' contents:" },
+                ],
               },
             ],
           }),
@@ -548,7 +563,9 @@ describe("ConversationTimeline", () => {
             contentBlocks: [
               {
                 title: "Agent Steps",
-                contents: [{ type: "text", text: "File 'uploaded.md' contents:" }],
+                contents: [
+                  { type: "text", text: "File 'uploaded.md' contents:" },
+                ],
               },
             ],
           }),
@@ -632,8 +649,12 @@ describe("ConversationTimeline", () => {
 
     const messages = screen.getAllByTestId("workspace-message");
 
-    expect(within(messages[0]).getByText("workspace-run-6954.md")).toBeInTheDocument();
-    expect(within(messages[1]).queryByText("workspace-run-6954.md")).not.toBeInTheDocument();
+    expect(
+      within(messages[0]).getByText("workspace-run-6954.md"),
+    ).toBeInTheDocument();
+    expect(
+      within(messages[1]).queryByText("workspace-run-6954.md"),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByText("File 'workspace-run-6954.md' contents:"),
     ).not.toBeInTheDocument();
@@ -708,7 +729,12 @@ describe("ConversationTimeline legacy agent step filtering", () => {
           createMessage({
             id: "legacy-empty-agent-steps",
             text: "   ",
-            contentBlocks: [{ title: "Agent Steps", contents: [{ type: "status", text: "thinking" }] }],
+            contentBlocks: [
+              {
+                title: "Agent Steps",
+                contents: [{ type: "status", text: "thinking" }],
+              },
+            ],
           }),
         ]}
       />,
@@ -718,19 +744,31 @@ describe("ConversationTimeline legacy agent step filtering", () => {
   });
 
   it("renders assistant messages with persisted text", () => {
-    render(<ConversationTimeline messages={[createMessage({ text: "ORCHID-731" })]} />);
+    render(
+      <ConversationTimeline
+        messages={[createMessage({ text: "ORCHID-731" })]}
+      />,
+    );
 
     expect(screen.getByText("ORCHID-731")).toBeInTheDocument();
   });
 
   it("renders empty assistant error messages", () => {
-    render(<ConversationTimeline messages={[createMessage({ text: "", error: true })]} />);
+    render(
+      <ConversationTimeline
+        messages={[createMessage({ text: "", error: true })]}
+      />,
+    );
 
     expect(screen.getByTestId("workspace-message")).toBeInTheDocument();
   });
 
   it("keeps empty user message behavior unchanged", () => {
-    render(<ConversationTimeline messages={[createMessage({ role: "user", text: "" })]} />);
+    render(
+      <ConversationTimeline
+        messages={[createMessage({ role: "user", text: "" })]}
+      />,
+    );
 
     expect(screen.queryByTestId("workspace-message")).not.toBeInTheDocument();
   });

@@ -168,7 +168,16 @@ async def aupdate_messages(messages: Message | list[Message]) -> list[Message]:
         for message in messages:
             msg = await session.get(MessageTable, message.id)
             if msg:
-                msg = msg.sqlmodel_update(message.model_dump(exclude_unset=True, exclude_none=True))
+                update_data = message.model_dump(exclude_unset=True, exclude_none=True)
+                # Runtime messages can predate the workspace completion stamp.
+                # Preserve its measured time when the runtime saves a final copy.
+                elapsed = (msg.session_metadata or {}).get("response_elapsed_seconds")
+                if elapsed is not None:
+                    update_data["session_metadata"] = {
+                        **(update_data.get("session_metadata") or {}),
+                        "response_elapsed_seconds": elapsed,
+                    }
+                msg = msg.sqlmodel_update(update_data)
                 # Convert flow_id to UUID if it's a string preventing error when saving to database
                 if msg.flow_id and isinstance(msg.flow_id, str):
                     msg.flow_id = UUID(msg.flow_id)

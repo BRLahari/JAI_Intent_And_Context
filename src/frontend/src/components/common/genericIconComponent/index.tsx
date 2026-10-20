@@ -9,7 +9,11 @@ import React, {
 import { Skeleton } from "@/components/ui/skeleton";
 import { useDarkStore } from "../../../stores/darkStore";
 import { IconComponentProps } from "../../../types/components";
-import { getCachedIcon, getNodeIcon } from "../../../utils/styleUtils";
+import {
+  getCachedIcon,
+  getNodeIcon,
+  iconSupportsTheme,
+} from "../../../utils/styleUtils";
 import { cn } from "../../../utils/utils";
 
 type IconComponentType = React.ComponentType<{
@@ -42,7 +46,7 @@ export const ForwardedIconComponent = memo(
       const [showFallback, setShowFallback] = useState(false);
       const [iconError, setIconError] = useState(false);
       const [TargetIcon, setTargetIcon] = useState<IconComponentType | null>(
-        getCachedIcon(name) as IconComponentType | null,
+        () => getCachedIcon(name) as IconComponentType | null,
       );
 
       useEffect(() => {
@@ -57,7 +61,7 @@ export const ForwardedIconComponent = memo(
           getNodeIcon(name)
             .then((component) => {
               if (isMounted) {
-                setTargetIcon(component);
+                setTargetIcon(() => component);
                 setShowFallback(false);
               }
             })
@@ -155,7 +159,10 @@ export const ForwardedIconComponent = memo(
       const componentProps = { ...baseProps, ref };
 
       const content = isValidComponent ? (
-        <TargetIcon {...componentProps} isDark={isDark} />
+        <TargetIcon
+          {...componentProps}
+          {...(iconSupportsTheme(name) ? { isDark } : {})}
+        />
       ) : (
         <div {...baseProps}>{TargetIcon}</div>
       );

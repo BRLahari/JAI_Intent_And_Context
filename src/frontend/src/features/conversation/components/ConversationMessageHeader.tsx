@@ -2,6 +2,8 @@ import type { ConversationMessage } from "../contracts/conversationTypes";
 import { formatConversationTimestamp } from "../utils/normalizeConversationMessage";
 import { resolveConversationDisplayName } from "../utils/resolveConversationDisplayName";
 
+import { ConversationResponseMetrics } from "./ConversationResponseMetrics";
+
 export type ConversationMessageHeaderProps = {
   message: ConversationMessage;
   currentUserName?: string | null;
@@ -58,6 +60,7 @@ export function ConversationMessageHeader({
           })()}
         </>
       ) : null}
+      <ConversationResponseMetrics message={message} />
     </div>
   );
 }

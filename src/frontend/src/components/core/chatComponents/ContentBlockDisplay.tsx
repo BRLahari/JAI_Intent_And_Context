@@ -163,7 +163,7 @@ export function ContentBlockDisplay({
                           </div>
                           <div className="flex items-center gap-2">
                             <span className="text-xs text-accent-emerald-foreground">
-                              {formatTime(toolDuration, true)}
+                              {formatTime(toolDuration)}
                             </span>
                           </div>
                         </div>

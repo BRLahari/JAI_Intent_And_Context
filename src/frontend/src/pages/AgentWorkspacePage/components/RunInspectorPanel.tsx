@@ -116,6 +116,62 @@ export function RunInspectorPanel({
       return (
         <>
           <CurrentRunSection run={run} theme={theme} />
+          {run.stages.length > 0 && (
+            <section
+              className="rounded-md border p-4"
+              aria-label="Run tasks"
+              style={{
+                borderColor: theme.panelBorder,
+                backgroundColor: theme.surface,
+              }}
+            >
+              <h3
+                className="mb-3 text-[11px] font-semibold uppercase"
+                style={{ color: theme.textSecondary }}
+              >
+                Tasks
+              </h3>
+              <ol className="space-y-3">
+                {run.stages.map((task) => (
+                  <li key={task.id} className="flex items-start gap-2 text-xs">
+                    <span
+                      style={{
+                        color:
+                          task.status === "DONE"
+                            ? theme.success
+                            : task.status === "BLOCKED"
+                              ? theme.error
+                              : task.status === "ACTIVE"
+                                ? theme.warning
+                                : theme.textMuted,
+                      }}
+                      aria-hidden="true"
+                    >
+                      {task.status === "DONE"
+                        ? "✓"
+                        : task.status === "ACTIVE"
+                          ? "◉"
+                          : task.status === "BLOCKED"
+                            ? "!"
+                            : "○"}
+                    </span>
+                    <span
+                      className="min-w-0 flex-1"
+                      style={{ color: theme.textPrimary }}
+                    >
+                      {task.taskLabel || task.label}
+                      <span
+                        className="block text-[10px]"
+                        style={{ color: theme.textTertiary }}
+                      >
+                        {task.label} · {task.status.toLowerCase()}
+                      </span>
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
           <BlockedSection
             run={run}
             theme={theme}
