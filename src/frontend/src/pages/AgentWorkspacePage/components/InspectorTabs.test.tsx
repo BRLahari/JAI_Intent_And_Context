@@ -4,6 +4,32 @@ import { workspaceLightTheme } from "../theme";
 import { InspectorTabs } from "./InspectorTabs";
 
 describe("InspectorTabs", () => {
+  it("keeps a visible scrollbar synchronized with the tab strip", () => {
+    render(
+      <InspectorTabs
+        activeTab="overview"
+        onTabChange={jest.fn()}
+        theme={workspaceLightTheme}
+      />,
+    );
+    const strip = screen.getByLabelText("Scroll inspector tabs");
+    Object.defineProperties(strip, {
+      scrollWidth: { value: 800 },
+      clientWidth: { value: 300 },
+    });
+    fireEvent.scroll(strip);
+    const scrollbar = screen.getByRole("slider", {
+      name: "Inspector tabs horizontal scrollbar",
+    });
+    expect(scrollbar).toBeVisible();
+    expect(scrollbar).toHaveAttribute("max", "500");
+    fireEvent.change(scrollbar, { target: { value: "200" } });
+    expect(strip.scrollLeft).toBe(200);
+    strip.scrollLeft = 350;
+    fireEvent.scroll(strip);
+    expect(scrollbar).toHaveValue("350");
+  });
+
   it("cancels wheel scrolling only when the tab strip can move, and removes its listener", () => {
     const { unmount } = render(
       <InspectorTabs

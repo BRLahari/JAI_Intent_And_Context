@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ComponentType } from "react";
+import { useEffect, useRef, useState, type ComponentType } from "react";
 import { Activity, FileText, Info, Shield } from "lucide-react";
 
 import { INSPECTOR_VISIBLE_TABS, WORKSPACE_TAB_LABELS } from "../constants";
@@ -35,6 +35,29 @@ export function InspectorTabs({
   tabDots?: Partial<Record<WorkspaceTab, boolean>>;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [scrollPosition, setScrollPosition] = useState(0);
+  const [scrollLimit, setScrollLimit] = useState(0);
+
+  useEffect(() => {
+    const container = scrollRef.current;
+    if (!container) return;
+    const sync = () => {
+      setScrollPosition(container.scrollLeft);
+      setScrollLimit(
+        Math.max(0, container.scrollWidth - container.clientWidth),
+      );
+    };
+    sync();
+    container.addEventListener("scroll", sync);
+    const observer = new ResizeObserver(sync);
+    observer.observe(container);
+    if (container.firstElementChild)
+      observer.observe(container.firstElementChild);
+    return () => {
+      container.removeEventListener("scroll", sync);
+      observer.disconnect();
+    };
+  }, []);
 
   useEffect(() => {
     const container = scrollRef.current;
@@ -73,7 +96,7 @@ export function InspectorTabs({
 
   return (
     <div
-      className="relative flex h-[45px] min-w-0 items-center border-b"
+      className="relative flex h-[53px] min-w-0 items-center border-b"
       style={{ borderColor: theme.panelBorder, backgroundColor: theme.panelBg }}
     >
       <button
@@ -90,7 +113,7 @@ export function InspectorTabs({
       </button>
       <div
         ref={scrollRef}
-        className="h-full min-w-0 flex-1 overflow-x-auto overflow-y-hidden [scrollbar-width:thin]"
+        className="h-full min-w-0 flex-1 overflow-x-auto overflow-y-hidden pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         tabIndex={0}
         aria-label="Scroll inspector tabs"
       >
@@ -142,6 +165,21 @@ export function InspectorTabs({
           })}
         </div>
       </div>
+      <input
+        type="range"
+        aria-label="Inspector tabs horizontal scrollbar"
+        min={0}
+        max={scrollLimit}
+        value={Math.min(scrollPosition, scrollLimit)}
+        step={1}
+        disabled={scrollLimit === 0}
+        className="absolute bottom-0.5 left-6 m-0 h-2 w-[calc(100%-3rem)] cursor-pointer appearance-none rounded-full bg-muted [&::-webkit-slider-runnable-track]:h-2 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-thumb]:h-2 [&::-webkit-slider-thumb]:w-12 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-muted-foreground [&::-webkit-slider-thumb]:opacity-[0.35] hover:[&::-webkit-slider-thumb]:opacity-80 focus-visible:[&::-webkit-slider-thumb]:opacity-80 active:[&::-webkit-slider-thumb]:opacity-100 [&::-webkit-slider-thumb]:transition-opacity [&::-moz-range-thumb]:h-2 [&::-moz-range-thumb]:w-12 [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-muted-foreground [&::-moz-range-thumb]:opacity-[0.35] hover:[&::-moz-range-thumb]:opacity-80 focus-visible:[&::-moz-range-thumb]:opacity-80 active:[&::-moz-range-thumb]:opacity-100 [&::-moz-range-thumb]:transition-opacity"
+        onChange={(event) => {
+          const position = Number(event.target.value);
+          if (scrollRef.current) scrollRef.current.scrollLeft = position;
+          setScrollPosition(position);
+        }}
+      />
       <button
         type="button"
         aria-label="Scroll tabs right"
