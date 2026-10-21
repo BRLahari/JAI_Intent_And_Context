@@ -9,14 +9,14 @@ import { WorkspaceTopBar } from "./WorkspaceTopBar";
 
 describe("WorkspaceTopBar", () => {
   it.each([
-    [0, "Normal", "success"],
-    [499999, "Normal", "success"],
-    [500000, "Elevated", "warning"],
-    [999999, "Elevated", "warning"],
-    [1000000, "High", "error"],
+    [0, "0", "success"],
+    [499999, "500.0K", "success"],
+    [500000, "500K", "warning"],
+    [999999, "1000.0K", "warning"],
+    [1000000, "1M", "error"],
   ] as const)(
-    "colors accumulated usage of %s tokens as %s",
-    (totalTokens, level, color) => {
+    "renders accumulated usage of %s tokens as %s without a status label or dot",
+    (totalTokens, count, color) => {
       render(
         <WorkspaceTopBar
           run={TEST_AGENT_WORKSPACE_RUN}
@@ -33,38 +33,35 @@ describe("WorkspaceTopBar", () => {
         "Accumulated token consumption across all your runs in the last 24 hours",
       );
       expect(counter).toHaveStyle({ color: workspaceDarkTheme[color] });
-      expect(within(counter).getByText(level)).toBeInTheDocument();
+      expect(counter.textContent).toBe(`Tokens · 24h ${count}`);
+      expect(counter.querySelector('[aria-hidden="true"]')).toBeNull();
       expect(counter).toHaveAttribute(
         "title",
-        expect.stringContaining("Red: 1,000,000 or more"),
+        expect.stringContaining(
+          "Green: below 500,000. Amber: 500,000–999,999. Red: 1,000,000 or more. Display thresholds; usage refreshes every minute.",
+        ),
       );
     },
   );
 
-  it.each([
-    [0, "Normal", "success"],
-    [500000, "Elevated", "warning"],
-    [1000000, "High", "error"],
-  ] as const)(
-    "colors ten-minute usage of %s tokens as %s",
-    (tokens, level, color) => {
+  it.each([undefined, 0, 500000, 1000000])(
+    "omits the ten-minute indicator and tooltip for usage %s",
+    (tenMinuteTokens) => {
       render(
         <WorkspaceTopBar
           run={TEST_AGENT_WORKSPACE_RUN}
           theme={workspaceDarkTheme}
           usageWindowOnly
-          tenMinuteTokens={tokens}
+          tenMinuteTokens={tenMinuteTokens}
         />,
       );
-      const counter = screen.getByLabelText(
-        "Token consumption in the last 10 minutes",
-      );
-      expect(counter).toHaveStyle({ color: workspaceDarkTheme[color] });
-      expect(within(counter).getByText(level)).toBeInTheDocument();
-      expect(counter).toHaveAttribute(
-        "title",
-        expect.stringContaining("Refreshes every 10 minutes"),
-      );
+      expect(screen.queryByText(/Tokens · 10m/)).not.toBeInTheDocument();
+      expect(
+        screen.queryByLabelText("Token consumption in the last 10 minutes"),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByTitle(/rolling last 10 minutes/),
+      ).not.toBeInTheDocument();
     },
   );
 

@@ -133,7 +133,6 @@ export function WorkspaceTopBar({
   sessionTokenUsage,
   usageWindowOnly = false,
   usageWindowSummary,
-  tenMinuteTokens,
   isRunningPrompt = false,
   approvalPendingCount,
   notificationAttentionCount,
@@ -219,20 +218,6 @@ export function WorkspaceTopBar({
     tokenUsageLevel === "High"
       ? theme.error
       : tokenUsageLevel === "Elevated"
-        ? theme.warning
-        : theme.success;
-  const tenMinuteLevel =
-    tenMinuteTokens === undefined
-      ? undefined
-      : tenMinuteTokens >= TOKEN_USAGE_HIGH
-        ? "High"
-        : tenMinuteTokens >= TOKEN_USAGE_ELEVATED
-          ? "Elevated"
-          : "Normal";
-  const tenMinuteColor =
-    tenMinuteLevel === "High"
-      ? theme.error
-      : tenMinuteLevel === "Elevated"
         ? theme.warning
         : theme.success;
   const tokenUsageTitle = `Accumulated token consumption across all your runs in the last ${usageWindowHours} hours`;
@@ -395,59 +380,7 @@ export function WorkspaceTopBar({
                 sessionTokenUsage,
                 usageWindowSummary,
               )}
-          {usageWindowOnly && tokenUsageLevel && (
-            <span className="ml-1.5 inline-flex items-center gap-1 text-[9px] font-semibold">
-              <span
-                aria-hidden="true"
-                className="inline-block size-1.5 rounded-full"
-                style={{ backgroundColor: tokenUsageColor }}
-              />
-              {tokenUsageLevel}
-            </span>
-          )}
         </TopBarPill>
-        {usageWindowOnly && (
-          <TopBarPill
-            theme={theme}
-            className="h-5 shrink-0 whitespace-nowrap rounded px-1.5 text-[10px]"
-            ariaLabel="Token consumption in the last 10 minutes"
-            title="Accumulated tokens across all your runs in the rolling last 10 minutes. Refreshes every 10 minutes. Green: below 500,000. Amber: 500,000–999,999. Red: 1,000,000 or more. Display thresholds; not a quota."
-            style={
-              tenMinuteLevel
-                ? {
-                    color: tenMinuteColor,
-                    backgroundColor:
-                      tenMinuteLevel === "High"
-                        ? theme.surfaceError
-                        : tenMinuteLevel === "Elevated"
-                          ? theme.surfaceWarning
-                          : theme.surfaceGreen,
-                    borderColor:
-                      tenMinuteLevel === "High"
-                        ? theme.surfaceErrorBorder
-                        : tenMinuteLevel === "Elevated"
-                          ? theme.warningBorder
-                          : theme.successBorder,
-                  }
-                : undefined
-            }
-          >
-            Tokens · 10m{" "}
-            {tenMinuteTokens === undefined
-              ? "—"
-              : formatTokenCount(tenMinuteTokens) || "0"}
-            {tenMinuteLevel && (
-              <span className="ml-1.5 inline-flex items-center gap-1 text-[9px] font-semibold">
-                <span
-                  aria-hidden="true"
-                  className="inline-block size-1.5 rounded-full"
-                  style={{ backgroundColor: tenMinuteColor }}
-                />
-                {tenMinuteLevel}
-              </span>
-            )}
-          </TopBarPill>
-        )}
         <TopBarPill
           theme={theme}
           className="h-5 shrink-0 whitespace-nowrap rounded px-1.5 text-[10px]"
