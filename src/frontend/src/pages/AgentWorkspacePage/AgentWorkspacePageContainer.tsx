@@ -1,3 +1,4 @@
+import { useDailyInteractionTime } from "@/features/agent-workspace/hooks/useDailyInteractionTime";
 import { useQueryClient } from "@tanstack/react-query";
 import axios from "axios";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -1722,6 +1723,10 @@ export function AgentWorkspacePageContainer() {
     isRequestCancellationError,
   });
   const isSubmittingWorkspacePrompt = promptExecution.isSending;
+  const dailyInteractionTimeMs = useDailyInteractionTime(
+    conversationMessagesQuery.identity.identityKey,
+    isSubmittingWorkspacePrompt,
+  );
   const canStopPrompt = promptExecution.isPromptCancellable;
   const isStopDisabled = promptExecution.isStopDisabled;
   const isStopLoading = promptExecution.isStopping;
@@ -2048,6 +2053,7 @@ export function AgentWorkspacePageContainer() {
               sessionTokenUsage={selectedSessionTokenUsage}
               usageWindowOnly
               usageWindowSummary={usageWindowQuery.data}
+              dailyInteractionTimeMs={dailyInteractionTimeMs}
               tenMinuteTokens={tenMinuteUsageQuery.data?.totalTokens}
             />
           )}

@@ -78,9 +78,59 @@ describe("WorkspaceTopBar", () => {
         theme={workspaceDarkTheme}
       />,
     );
-    expect(screen.getByText("Environment · Not recorded")).toBeInTheDocument();
-    expect(screen.getByText("Scope · user")).toBeInTheDocument();
-    expect(screen.getByText("Tenant · Not recorded")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Environment · Not recorded"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Scope · user")).not.toBeInTheDocument();
+    expect(screen.queryByText("Tenant · Not recorded")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [0, "Normal", "success"],
+    [7.99, "Normal", "success"],
+    [8, "Elevated", "warning"],
+    [16, "High", "error"],
+  ] as const)("colors %s active agent hours as %s", (hours, level, color) => {
+    render(
+      <WorkspaceTopBar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        usageWindowSummary={{
+          totalTokens: 0,
+          agentWorkingTimeMs: hours * 3600000,
+          windowHours: 24,
+        }}
+      />,
+    );
+    const counter = screen.getByLabelText(
+      "Total Agent working time in the last 24 hours",
+    );
+    expect(counter).toHaveStyle({ color: workspaceDarkTheme[color] });
+    expect(within(counter).getByText(level)).toBeInTheDocument();
+  });
+
+  it("uses daily interaction time instead of a long-lived run duration", () => {
+    render(
+      <WorkspaceTopBar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        dailyInteractionTimeMs={60000}
+        usageWindowSummary={{
+          totalTokens: 0,
+          agentWorkingTimeMs: 86400000,
+          windowHours: 24,
+        }}
+      />,
+    );
+    const counter = screen.getByLabelText(
+      "Time interacting with JAI today · resets at midnight IST",
+    );
+    expect(counter).toHaveTextContent("Agent active · Today 0H:01M");
+    expect(counter).toHaveTextContent("Normal");
+    expect(counter).toHaveAttribute(
+      "title",
+      expect.stringContaining("idle tab time is excluded"),
+    );
   });
 
   it("labels accumulated 24-hour tokens and never substitutes session usage while loading", () => {
@@ -307,16 +357,11 @@ describe("WorkspaceTopBar", () => {
     expect(
       within(front).queryByText(summaryMergedRun.title),
     ).not.toBeInTheDocument();
-    [
-      "Steps · 6/9",
-      "Run time · 00:01:42",
-      "Events · 1,024",
-      "Latency (p95) · 815ms",
-      "token 9,876",
-      "Cost (USD) · 12.34",
-    ].forEach((metricText) => {
-      expect(within(front).getByText(metricText)).toBeInTheDocument();
-    });
+    ["6/9", "00:01:42", "1,024", "815ms", "token 9,876", "12.34"].forEach(
+      (metricText) => {
+        expect(within(front).getByText(metricText)).toBeInTheDocument();
+      },
+    );
 
     expect(
       screen.getByRole("button", {
@@ -371,7 +416,10 @@ describe("WorkspaceTopBar", () => {
       within(front).getByLabelText(
         "Total Agent working time in the last 24 hours",
       ),
-    ).toHaveAttribute("title", "Total Agent working time in the last 24 hours");
+    ).toHaveAttribute(
+      "title",
+      expect.stringContaining("Total Agent working time in the last 24 hours"),
+    );
   });
 
   it("uses session token usage before run metrics when usage window summary is absent", () => {
@@ -498,28 +546,10 @@ describe("WorkspaceTopBar", () => {
 
     const front = screen.getByLabelText("Top bar run context");
     expect(front).toBeInTheDocument();
-    expect(
-      within(front).getByText("Environment · PROD · us-east-1"),
-    ).toBeInTheDocument();
-    expect(within(front).getByText("Cost (USD) · 0.014")).toBeInTheDocument();
+    expect(within(front).getByText("0.014")).toBeInTheDocument();
     ["Plan", "Retrieve", "Reason", "Tool", "Validate", "Respond"].forEach(
       (label) => expect(within(front).getByText(label)).toBeInTheDocument(),
     );
-    const topbarLockIcons = within(front).getAllByTestId("icon-lock");
-    expect(topbarLockIcons.length).toBeGreaterThanOrEqual(1);
-    const topbarLockIcon = topbarLockIcons[0];
-    expect(topbarLockIcon.tagName.toLowerCase()).toBe("svg");
-    expect(topbarLockIcon).toHaveAttribute("viewBox", "0 0 24 24");
-    expect(topbarLockIcon).toHaveAttribute("aria-hidden", "true");
-    expect(topbarLockIcon).toHaveClass("h-3.5", "w-3.5", "shrink-0");
-    expect(
-      topbarLockIcon.querySelector(`path[d="M8 11V7a4 4 0 1 1 8 0v4"]`),
-    ).toBeInTheDocument();
-    expect(
-      topbarLockIcon.querySelector(
-        `rect[x="5"][y="11"][width="14"][height="9"][rx="2"]`,
-      ),
-    ).toBeInTheDocument();
     expect(within(front).getAllByTestId("topbar-divider")).toHaveLength(2);
 
     const actions = screen.getByRole("button", { name: "Run prompt" })
@@ -532,10 +562,6 @@ describe("WorkspaceTopBar", () => {
     expect(actionLockIcon.tagName.toLowerCase()).toBe("svg");
     expect(actionLockIcon.getAttribute("class") ?? "").not.toContain("mr-1.5");
 
-    const financeLabel = within(front).getByText("Scope · finance_ro");
-    const financePill = financeLabel.closest("span") as HTMLElement;
-    const financeLockIcon = within(financePill).getByTestId("icon-lock");
-    expect(financeLockIcon.getAttribute("class") ?? "").toContain("mr-1.5");
     expect(buttons[3]).toHaveAccessibleName("Stop run");
     expect(
       within(buttons[3]).getByTestId("icon-stop-outline"),

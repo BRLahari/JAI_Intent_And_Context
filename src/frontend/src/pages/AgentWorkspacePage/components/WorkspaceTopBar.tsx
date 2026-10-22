@@ -28,6 +28,7 @@ type WorkspaceTopBarProps = {
   isStopLoading?: boolean;
   sessionTokenUsage?: ConversationTokenUsageSummary;
   usageWindowOnly?: boolean;
+  dailyInteractionTimeMs?: number;
   tenMinuteTokens?: number;
   usageWindowSummary?: {
     totalTokens: number;
@@ -57,7 +58,7 @@ function labeledMetric(
   prefix?: RegExp,
 ) {
   const clean = value?.replace(prefix ?? /^$/, "").trim();
-  return `${label} · ${!clean || clean === "—" ? "Not recorded" : clean}`;
+  return !clean || clean === "—" || clean === "-" ? "-" : clean;
 }
 const NOOP = () => {};
 const TOKEN_METRIC_LABEL = "token";
@@ -132,6 +133,7 @@ export function WorkspaceTopBar({
   isStopLoading = false,
   sessionTokenUsage,
   usageWindowOnly = false,
+  dailyInteractionTimeMs,
   usageWindowSummary,
   isRunningPrompt = false,
   approvalPendingCount,
@@ -206,7 +208,31 @@ export function WorkspaceTopBar({
   }));
   const isScopeLockBusy = isScopeLockUpdating || isScopeLockLoading;
   const usageWindowHours = usageWindowSummary?.windowHours ?? 24;
-  const usageWindowTitle = `Total Agent working time in the last ${usageWindowHours} hours`;
+  const usageWindowTitle =
+    dailyInteractionTimeMs === undefined
+      ? `Total Agent working time in the last ${usageWindowHours} hours`
+      : "Time interacting with JAI today · resets at midnight IST";
+  // Display thresholds for accumulated agent time, not limits or quotas.
+  const activeHours =
+    dailyInteractionTimeMs !== undefined
+      ? dailyInteractionTimeMs / 3_600_000
+      : usageWindowSummary
+        ? usageWindowSummary.agentWorkingTimeMs / 3_600_000
+        : undefined;
+  const agentUsageLevel =
+    activeHours === undefined
+      ? undefined
+      : activeHours >= (usageWindowHours * 2) / 3
+        ? "High"
+        : activeHours >= usageWindowHours / 3
+          ? "Elevated"
+          : "Normal";
+  const agentUsageColor =
+    agentUsageLevel === "High"
+      ? theme.error
+      : agentUsageLevel === "Elevated"
+        ? theme.warning
+        : theme.success;
   const tokenUsageLevel = !usageWindowSummary
     ? undefined
     : usageWindowSummary.totalTokens >= TOKEN_USAGE_HIGH
@@ -237,12 +263,8 @@ export function WorkspaceTopBar({
       >
         <TopBarPill
           theme={theme}
-          style={{
-            backgroundColor: theme.surfaceBlue,
-            borderColor: theme.surfaceBlueBorder,
-            color: theme.primaryStrong,
-          }}
           className="shrink-0 whitespace-nowrap"
+          ariaLabel="Environment"
         >
           {labeledMetric(
             "Environment",
@@ -251,17 +273,17 @@ export function WorkspaceTopBar({
         </TopBarPill>
         <TopBarPill
           theme={theme}
-          style={{
-            backgroundColor: theme.surfaceGreen,
-            borderColor: theme.pillBorder,
-            color: theme.success,
-          }}
           className="shrink-0 whitespace-nowrap"
+          ariaLabel="Scope"
         >
           <IconLock theme={theme} className="mr-1.5" />
           {labeledMetric("Scope", run.display?.scopeChipText ?? run.scope)}
         </TopBarPill>
-        <TopBarPill theme={theme} className="shrink-0 whitespace-nowrap">
+        <TopBarPill
+          theme={theme}
+          className="shrink-0 whitespace-nowrap"
+          ariaLabel="Tenant"
+        >
           {labeledMetric("Tenant", run.display?.tenantChipText ?? run.tenant)}
         </TopBarPill>
         <TopBarDivider theme={theme} />
@@ -385,11 +407,42 @@ export function WorkspaceTopBar({
           theme={theme}
           className="h-5 shrink-0 whitespace-nowrap rounded px-1.5 text-[10px]"
           ariaLabel={usageWindowTitle}
-          title={usageWindowTitle}
+          title={`${usageWindowTitle}. ${dailyInteractionTimeMs !== undefined ? "This browser: counts send-to-response time only; idle tab time is excluded. " : ""}Green: below ${usageWindowHours / 3} hours; amber: ${usageWindowHours / 3}–${(usageWindowHours * 2) / 3} hours; red: ${(usageWindowHours * 2) / 3} hours or more. Display thresholds, not quotas.`}
+          style={
+            agentUsageLevel
+              ? {
+                  color: agentUsageColor,
+                  backgroundColor:
+                    agentUsageLevel === "High"
+                      ? theme.surfaceError
+                      : agentUsageLevel === "Elevated"
+                        ? theme.surfaceWarning
+                        : theme.surfaceGreen,
+                  borderColor:
+                    agentUsageLevel === "High"
+                      ? theme.surfaceErrorBorder
+                      : agentUsageLevel === "Elevated"
+                        ? theme.warningBorder
+                        : theme.successBorder,
+                }
+              : undefined
+          }
         >
-          {usageWindowSummary
-            ? `Agent active · ${usageWindowHours}h ${formatAgentWorkingTime(usageWindowSummary.agentWorkingTimeMs)}`
-            : "Agent active · 24h Loading…"}
+          {dailyInteractionTimeMs !== undefined
+            ? `Agent active · Today ${formatAgentWorkingTime(dailyInteractionTimeMs)}`
+            : usageWindowSummary
+              ? `Agent active · ${usageWindowHours}h ${formatAgentWorkingTime(usageWindowSummary.agentWorkingTimeMs)}`
+              : "Agent active · 24h Loading…"}
+          {agentUsageLevel && (
+            <span className="ml-1.5 inline-flex items-center gap-1 text-[9px] font-semibold">
+              <span
+                aria-hidden="true"
+                className="inline-block size-1.5 rounded-full"
+                style={{ backgroundColor: agentUsageColor }}
+              />
+              {agentUsageLevel}
+            </span>
+          )}
         </TopBarPill>
         <TopBarPill
           theme={theme}
