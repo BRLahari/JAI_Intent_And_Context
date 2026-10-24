@@ -66,6 +66,7 @@ export type WorkspaceRunEventsReduction = {
   session?: WorkspaceSidebarSessionItem;
   sessionHasStatus?: boolean;
   traceEvent?: TraceEvent;
+  stages?: AgentWorkspaceRun["stages"];
   shouldRemoveSession?: boolean;
   shouldArchiveSession?: boolean;
   // Refetch flags only drive query refetch/invalidation and must not own layout state.

@@ -5,6 +5,7 @@ import type {
   WorkspaceRunStreamEvent,
 } from "@/features/agent-workspace/contracts/workspaceRunEvents";
 import { WORKSPACE_RUN_EVENT_TYPES } from "@/features/agent-workspace/contracts/workspaceRunEvents";
+import { createWorkspaceEventReplayGuard } from "./workspaceEventReplayGuard";
 
 export type WorkspaceRunStreamStatus =
   | "idle"
@@ -114,6 +115,7 @@ export const useWorkspaceRunEventsStream = (
     let retryTimeoutId: number | undefined;
     let closed = false;
     let retryCount = 0;
+    const acceptEvent = createWorkspaceEventReplayGuard();
 
     const closeEventSource = () => {
       eventSource?.close();
@@ -144,6 +146,13 @@ export const useWorkspaceRunEventsStream = (
           data: typeof event.data === "string" ? event.data : undefined,
           lastEventId: event.lastEventId,
         };
+        if (
+          !acceptEvent({
+            ...streamEvent,
+            type: canonicalType ?? streamEvent.type,
+          })
+        )
+          return;
 
         callbacksRef.current.onEvent?.(streamEvent);
 

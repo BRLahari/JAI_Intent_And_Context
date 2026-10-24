@@ -156,7 +156,7 @@ describe("useWorkspaceTraceConsoleData", () => {
   it("does not fetch console data while the console is collapsed", () => {
     const { result } = renderTraceConsole();
 
-    act(() => result.current.setTraceCollapsed(true));
+    expect(result.current.traceCollapsed).toBe(true);
 
     expect(mockUseGetWorkspaceRunEvents).toHaveBeenLastCalledWith(
       { runId: "run-1", limit: 100 },
@@ -169,7 +169,8 @@ describe("useWorkspaceTraceConsoleData", () => {
   });
 
   it("fetches timeline trace data when expanded on timeline", () => {
-    renderTraceConsole();
+    const { result } = renderTraceConsole();
+    act(() => result.current.setTraceCollapsed(false));
 
     expectQueryEnabled(mockUseGetWorkspaceRunTrace, true);
     expectQueryEnabled(mockUseGetWorkspaceRunTraceSummary, true);
@@ -182,6 +183,7 @@ describe("useWorkspaceTraceConsoleData", () => {
   it("fetches raw events when the raw tab is active", () => {
     const { result } = renderTraceConsole();
 
+    act(() => result.current.setTraceCollapsed(false));
     act(() => result.current.setTraceConsoleTab("raw"));
 
     expect(mockUseGetWorkspaceRunEvents).toHaveBeenLastCalledWith(
@@ -194,6 +196,7 @@ describe("useWorkspaceTraceConsoleData", () => {
   it("fetches guardrails only when the guardrails tab is active", () => {
     const { result } = renderTraceConsole();
 
+    act(() => result.current.setTraceCollapsed(false));
     expectQueryEnabled(mockUseGetWorkspaceRunGuardrails, false);
 
     act(() => result.current.setTraceConsoleTab("guardrails"));
@@ -204,6 +207,7 @@ describe("useWorkspaceTraceConsoleData", () => {
   it("fetches ops and retry trace data when the retries tab is active", () => {
     const { result } = renderTraceConsole();
 
+    act(() => result.current.setTraceCollapsed(false));
     act(() => result.current.setTraceConsoleTab("retries"));
 
     expectQueryEnabled(mockUseGetWorkspaceRunOps, true);

@@ -80,6 +80,7 @@ jest.mock("@/components/core/chatComponents/ContentBlockDisplay", () => ({
     );
   },
 }));
+
 jest.mock("@/components/common/genericIconComponent", () => ({
   ForwardedIconComponent: ({ name }: { name: string }) => (
     <span data-testid={`icon-${name}`} />
@@ -330,11 +331,103 @@ describe("ConversationTimeline", () => {
       />,
     );
 
-    expect(screen.getByText("Research Agent")).toBeInTheDocument();
+    expect(screen.getAllByText("JAI").length).toBeGreaterThan(0);
     expect(screen.queryByText("Machine")).not.toBeInTheDocument();
   });
 
-  it("does not render message-level metadata duration and usage", () => {
+  it.each([true, false])(
+    "shows SQL disclosure only for an explicit SQL request: %s",
+    (asked) => {
+      render(
+        <ConversationTimeline
+          messages={[
+            createMessage({
+              id: "question",
+              role: "user",
+              text: asked ? "Show the SQL query" : "Show sales totals",
+            }),
+            createMessage({
+              id: "answer",
+              text: "Sales total is 42.\n```sql\nSELECT 42;\n```",
+            }),
+          ]}
+        />,
+      );
+      expect(screen.queryByText("SQL query · Read-only") !== null).toBe(asked);
+      expect(screen.getByText("Sales total is 42.")).toBeInTheDocument();
+      if (asked)
+        expect(
+          screen.getByText("SQL query · Read-only").closest("details"),
+        ).not.toHaveAttribute("open");
+    },
+  );
+
+  it("reconciles the temporary User/admin echo without removing later repeated prompts", () => {
+    render(
+      <ConversationTimeline
+        messages={[
+          createMessage({
+            id: "local",
+            role: "user",
+            senderName: "User",
+            text: "Show sales",
+            timestamp: "2026-10-21T12:00:00Z",
+          }),
+          createMessage({
+            id: "server",
+            role: "user",
+            senderName: "admin",
+            text: "Show sales",
+            timestamp: "2026-10-21T12:00:01Z",
+          }),
+          createMessage({ id: "reply", text: "Here are your sales." }),
+          createMessage({
+            id: "later",
+            role: "user",
+            senderName: "admin",
+            text: "Show sales",
+            timestamp: "2026-10-21T12:01:00Z",
+          }),
+        ]}
+      />,
+    );
+    expect(screen.getAllByText("Show sales")).toHaveLength(2);
+    expect(screen.queryByText("User")).not.toBeInTheDocument();
+  });
+
+  it("shows recorded SQL when explicitly requested but absent from reply text", () => {
+    render(
+      <ConversationTimeline
+        messages={[
+          createMessage({
+            id: "question",
+            role: "user",
+            text: "Give me a PostgreSQL query for sales",
+          }),
+          createMessage({
+            id: "answer",
+            text: "Sales results.",
+            contentBlocks: [
+              {
+                contents: [
+                  {
+                    type: "tool_use",
+                    tool_input: { query: "SELECT * FROM sales;" },
+                  },
+                ],
+              },
+            ],
+          }),
+        ]}
+      />,
+    );
+    expect(screen.getByText("SQL query · Read-only")).toBeInTheDocument();
+    expect(screen.getByLabelText("Read-only SQL query")).toHaveTextContent(
+      "SELECT * FROM sales;",
+    );
+  });
+
+  it("renders per-response duration in seconds and measured token usage", () => {
     render(
       <ConversationTimeline
         messages={[
@@ -348,9 +441,20 @@ describe("ConversationTimeline", () => {
       />,
     );
 
+    expect(screen.getByText("Time · 2.5s")).toBeInTheDocument();
+    expect(screen.getByText("37 tokens · Normal")).toBeInTheDocument();
+
+    const usage = screen.getByLabelText("Response usage");
+    const body = screen.getByTestId("workspace-message-body");
+
+    expect(
+      usage.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
     expect(
       screen.queryByTestId("chat-message-token-usage"),
     ).not.toBeInTheDocument();
+
     expect(screen.queryByText("2.5s")).not.toBeInTheDocument();
   });
 
@@ -602,8 +706,10 @@ describe("ConversationTimeline", () => {
       />,
     );
 
-    expect(screen.getByTestId("content-block-display")).toBeInTheDocument();
-    expect(screen.getByText("PERFORM_SEARCH")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("content-block-display"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("PERFORM_SEARCH")).not.toBeInTheDocument();
     expect(screen.queryByText("Agent Steps")).not.toBeInTheDocument();
   });
 
@@ -684,8 +790,10 @@ describe("ConversationTimeline", () => {
       />,
     );
 
-    expect(screen.getByTestId("content-block-display")).toBeInTheDocument();
-    expect(screen.getByText("search_tool")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("content-block-display"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("search_tool")).not.toBeInTheDocument();
   });
 
   it("renders mixed tool_use and legacy markdown blocks", () => {
@@ -711,8 +819,10 @@ describe("ConversationTimeline", () => {
       />,
     );
 
-    expect(screen.getByTestId("content-block-display")).toBeInTheDocument();
-    expect(screen.getByText("PERFORM_SEARCH")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("content-block-display"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("PERFORM_SEARCH")).not.toBeInTheDocument();
     expect(screen.getByText("Legacy markdown text")).toBeInTheDocument();
     expect(screen.queryByText("Content block 1")).not.toBeInTheDocument();
   });

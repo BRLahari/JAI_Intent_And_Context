@@ -24,11 +24,11 @@ export const STORAGE_KEYS = {
 
 export const WORKSPACE_TABS: WorkspaceTab[] = [
   "overview",
-  "guardrails",
   "evidence",
   "trace",
-  "memory",
   "ops",
+  "guardrails",
+  "memory",
 ];
 export const INSPECTOR_VISIBLE_TABS: WorkspaceTab[] = WORKSPACE_TABS;
 

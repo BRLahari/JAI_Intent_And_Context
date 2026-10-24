@@ -289,7 +289,8 @@ class MockEventSource {
   emitMessage(data: string | Record<string, unknown>, type = "message") {
     const event = {
       data: typeof data === "string" ? data : JSON.stringify(data),
-      lastEventId: "event-1",
+      // The backend sends event IDs inside JSON, not SSE `id:` fields.
+      lastEventId: "",
       type,
     } as MessageEvent;
 
@@ -2510,6 +2511,174 @@ describe("AgentWorkspacePage", () => {
     expect(source.closeCalls).toBe(1);
   });
 
+  it("fills from nested live task events and holds completion for five seconds", async () => {
+    render(<AgentWorkspacePage />);
+    await bindDefaultSessionToWorkspaceRun();
+    const source = await getActiveMockEventSource();
+    jest.useFakeTimers();
+    try {
+      await emitWorkspaceStreamEvent(source, "run.status.updated", {
+        run_id: "run-created-1",
+        payload: { status: "RUNNING" },
+      });
+      await emitWorkspaceStreamEvent(source, "run.stage.updated", {
+        run_id: "run-created-1",
+        payload: {
+          stages: [
+            {
+              id: "live-tool",
+              label: "Tool",
+              status: "ACTIVE",
+              taskLabel: "SQL query",
+            },
+          ],
+        },
+      });
+      const active = screen.getByLabelText("Tool stage, active");
+      act(() => {
+        jest.advanceTimersByTime(5000);
+      });
+      expect(
+        Number.parseFloat(
+          active.querySelector<HTMLElement>(".workspace-stage-fill")!.style
+            .width,
+        ),
+      ).toBeGreaterThan(0);
+      await emitWorkspaceStreamEvent(source, "run.stage.updated", {
+        run_id: "run-created-1",
+        payload: {
+          stages: [
+            {
+              id: "live-tool",
+              label: "Tool",
+              status: "DONE",
+              taskLabel: "SQL query",
+            },
+          ],
+        },
+      });
+      await emitWorkspaceStreamEvent(source, "run.status.updated", {
+        run_id: "run-created-1",
+        payload: { status: "COMPLETED" },
+      });
+      expect(screen.getByLabelText("Tool stage, done")).toBeInTheDocument();
+      act(() => {
+        jest.advanceTimersByTime(4999);
+      });
+      expect(screen.getByLabelText("Tool stage, done")).toBeInTheDocument();
+      act(() => {
+        jest.advanceTimersByTime(1);
+      });
+      expect(screen.getByText("No task")).toBeInTheDocument();
+      expect(screen.getByLabelText("Tool stage, pending")).toBeInTheDocument();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("requests accumulated user-wide 24-hour usage without a flow filter", async () => {
+    render(<AgentWorkspacePage />);
+    await bindDefaultSessionToWorkspaceRun();
+    expect(mockUseGetWorkspaceUserUsageWindow).toHaveBeenCalledWith(
+      { windowHours: 24 },
+      expect.objectContaining({ refetchInterval: 60_000 }),
+    );
+  });
+
+  it("does not restart stage fills when the history stream reconnects and replays old events", async () => {
+    render(<AgentWorkspacePage />);
+    await bindDefaultSessionToWorkspaceRun();
+    const source = await getActiveMockEventSource();
+    jest.useFakeTimers();
+    try {
+      const send = async (
+        type: string,
+        timestamp: string,
+        payload: Record<string, unknown>,
+        target = source,
+      ) => {
+        await act(async () =>
+          target.emitMessage(
+            { event: type, run_id: "run-created-1", timestamp, payload },
+            type,
+          ),
+        );
+      };
+      await send("run.created", "2026-10-19T10:00:00Z", {
+        id: "run-created-1",
+        updated_at: "2026-10-19T10:00:00Z",
+        status: "COMPLETED",
+      });
+      act(() => {
+        jest.advanceTimersByTime(5000);
+      });
+      expect(screen.getByText("No task")).toBeInTheDocument();
+      await send("run.status.updated", "2026-10-19T10:01:00Z", {
+        id: "live-start",
+        payload: { status: "RUNNING" },
+      });
+      await send("run.stage.updated", "2026-10-19T10:01:01Z", {
+        id: "live-active",
+        payload: {
+          stages: [{ id: "tool-task", label: "Tool", status: "ACTIVE" }],
+        },
+      });
+      expect(screen.getByLabelText("Tool stage, active")).toBeInTheDocument();
+      await send("run.stage.updated", "2026-10-19T10:01:02Z", {
+        id: "live-done",
+        payload: {
+          stages: [{ id: "tool-task", label: "Tool", status: "DONE" }],
+        },
+      });
+      await send("run.status.updated", "2026-10-19T10:01:03Z", {
+        id: "live-completed",
+        payload: { status: "COMPLETED" },
+      });
+      expect(screen.getByLabelText("Tool stage, done")).toBeInTheDocument();
+      act(() => {
+        jest.advanceTimersByTime(5000);
+      });
+      expect(screen.getByText("No task")).toBeInTheDocument();
+      act(() => source.emitError());
+      act(() => {
+        jest.advanceTimersByTime(1000);
+      });
+      const reconnected = MockEventSource.instances.at(-1)!;
+      expect(reconnected).not.toBe(source);
+      await send(
+        "run.created",
+        "2026-10-19T10:00:00Z",
+        {
+          id: "run-created-1",
+          updated_at: "2026-10-19T10:01:03Z",
+          status: "COMPLETED",
+        },
+        reconnected,
+      );
+      await send(
+        "run.status.updated",
+        "2026-10-19T10:01:00Z",
+        { id: "live-start", payload: { status: "RUNNING" } },
+        reconnected,
+      );
+      await send(
+        "run.stage.updated",
+        "2026-10-19T10:01:01Z",
+        {
+          id: "live-active",
+          payload: {
+            stages: [{ id: "tool-task", label: "Tool", status: "ACTIVE" }],
+          },
+        },
+        reconnected,
+      );
+      expect(screen.getByText("No task")).toBeInTheDocument();
+      expect(screen.getByLabelText("Tool stage, pending")).toBeInTheDocument();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it.each([
     ["run.status.updated", "COMPLETED"],
     ["run.completed", "COMPLETED"],
@@ -3497,7 +3666,7 @@ describe("AgentWorkspacePage", () => {
         queryKey: ["useGetWorkspaceRunTopBar", "run-created-1"],
       });
       expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({
-        queryKey: ["useGetWorkspaceUserUsageWindow", "flow-1", null, 24],
+        queryKey: ["useGetWorkspaceUserUsageWindow", null, null, 24],
       });
       expect(mockRefetchWorkspaceRunTrace).toHaveBeenCalled();
       expect(mockRefetchWorkspaceRunTraceSummary).toHaveBeenCalled();

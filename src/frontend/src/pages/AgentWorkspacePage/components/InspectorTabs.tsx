@@ -1,4 +1,4 @@
-import { useRef, type ComponentType, type WheelEventHandler } from "react";
+import { useEffect, useRef, useState, type ComponentType } from "react";
 import { Activity, FileText, Info, Shield } from "lucide-react";
 
 import { INSPECTOR_VISIBLE_TABS, WORKSPACE_TAB_LABELS } from "../constants";
@@ -35,29 +35,87 @@ export function InspectorTabs({
   tabDots?: Partial<Record<WorkspaceTab, boolean>>;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [scrollPosition, setScrollPosition] = useState(0);
+  const [scrollLimit, setScrollLimit] = useState(0);
 
-  const onWheel: WheelEventHandler<HTMLDivElement> = (event) => {
+  useEffect(() => {
+    const container = scrollRef.current;
+    if (!container) return;
+    const sync = () => {
+      setScrollPosition(container.scrollLeft);
+      setScrollLimit(
+        Math.max(0, container.scrollWidth - container.clientWidth),
+      );
+    };
+    sync();
+    container.addEventListener("scroll", sync);
+    const observer = new ResizeObserver(sync);
+    observer.observe(container);
+    if (container.firstElementChild)
+      observer.observe(container.firstElementChild);
+    return () => {
+      container.removeEventListener("scroll", sync);
+      observer.disconnect();
+    };
+  }, []);
+
+  useEffect(() => {
     const container = scrollRef.current;
     if (!container) return;
 
-    const hasHorizontalIntent = Math.abs(event.deltaX) > Math.abs(event.deltaY);
-    const delta = hasHorizontalIntent ? event.deltaX : event.deltaY;
+    const onWheel = (event: WheelEvent) => {
+      // Preserve browser zoom and let the page scroll at either boundary.
+      if (event.ctrlKey) return;
+      const hasHorizontalIntent =
+        Math.abs(event.deltaX) > Math.abs(event.deltaY);
+      const delta = hasHorizontalIntent ? event.deltaX : event.deltaY;
+      const pixels =
+        delta *
+        (event.deltaMode === 1
+          ? 16
+          : event.deltaMode === 2
+            ? container.clientWidth
+            : 1);
+      const next = Math.max(
+        0,
+        Math.min(
+          container.scrollWidth - container.clientWidth,
+          container.scrollLeft + pixels,
+        ),
+      );
+      if (next === container.scrollLeft || !event.cancelable) return;
 
-    if (delta === 0) return;
-
-    event.preventDefault();
-    container.scrollLeft += delta;
-  };
+      event.preventDefault();
+      container.scrollLeft = next;
+    };
+    // React delegates wheel events using a passive listener, which cannot
+    // cancel native scrolling. This listener explicitly opts out.
+    container.addEventListener("wheel", onWheel, { passive: false });
+    return () => container.removeEventListener("wheel", onWheel);
+  }, []);
 
   return (
     <div
-      className="relative h-[39px] border-b"
+      className="relative flex h-[53px] min-w-0 items-center border-b"
       style={{ borderColor: theme.panelBorder, backgroundColor: theme.panelBg }}
     >
+      <button
+        type="button"
+        aria-label="Scroll tabs left"
+        title="Scroll tabs left"
+        className="h-full w-6 shrink-0 text-lg"
+        style={{ color: theme.textSecondary }}
+        onClick={() =>
+          scrollRef.current?.scrollBy({ left: -180, behavior: "smooth" })
+        }
+      >
+        ‹
+      </button>
       <div
         ref={scrollRef}
-        onWheel={onWheel}
-        className="agent-workspace-hide-scrollbar h-full min-w-0 overflow-x-auto overflow-y-hidden"
+        className="h-full min-w-0 flex-1 overflow-x-auto overflow-y-hidden pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        tabIndex={0}
+        aria-label="Scroll inspector tabs"
       >
         <div
           aria-label="Run inspector tabs"
@@ -107,6 +165,33 @@ export function InspectorTabs({
           })}
         </div>
       </div>
+      <input
+        type="range"
+        aria-label="Inspector tabs horizontal scrollbar"
+        min={0}
+        max={scrollLimit}
+        value={Math.min(scrollPosition, scrollLimit)}
+        step={1}
+        disabled={scrollLimit === 0}
+        className="absolute bottom-0.5 left-6 m-0 h-2 w-[calc(100%-3rem)] cursor-pointer appearance-none rounded-full bg-muted [&::-webkit-slider-runnable-track]:h-2 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-thumb]:h-2 [&::-webkit-slider-thumb]:w-12 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-muted-foreground [&::-webkit-slider-thumb]:opacity-[0.35] hover:[&::-webkit-slider-thumb]:opacity-80 focus-visible:[&::-webkit-slider-thumb]:opacity-80 active:[&::-webkit-slider-thumb]:opacity-100 [&::-webkit-slider-thumb]:transition-opacity [&::-moz-range-thumb]:h-2 [&::-moz-range-thumb]:w-12 [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-muted-foreground [&::-moz-range-thumb]:opacity-[0.35] hover:[&::-moz-range-thumb]:opacity-80 focus-visible:[&::-moz-range-thumb]:opacity-80 active:[&::-moz-range-thumb]:opacity-100 [&::-moz-range-thumb]:transition-opacity"
+        onChange={(event) => {
+          const position = Number(event.target.value);
+          if (scrollRef.current) scrollRef.current.scrollLeft = position;
+          setScrollPosition(position);
+        }}
+      />
+      <button
+        type="button"
+        aria-label="Scroll tabs right"
+        title="Scroll tabs right"
+        className="h-full w-6 shrink-0 text-lg"
+        style={{ color: theme.textSecondary }}
+        onClick={() =>
+          scrollRef.current?.scrollBy({ left: 180, behavior: "smooth" })
+        }
+      >
+        ›
+      </button>
     </div>
   );
 }

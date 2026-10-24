@@ -24,6 +24,7 @@ export type RunStage = {
   id: string;
   label: string;
   status: StepStatus;
+  taskLabel?: string | null;
 };
 
 export type RunPlanStep = {

@@ -9,8 +9,8 @@ export type ConversationEmptyStateProps = {
 
 const DEFAULT_COPY = {
   empty: {
-    title: "Conversation",
-    description: "Start the conversation to see messages here.",
+    title: "How can I help?",
+    description: "Ask JAI a question about your business or data.",
   },
   loading: {
     title: "Loading conversation",
@@ -36,7 +36,7 @@ export function ConversationEmptyState({
     <div
       className={
         className ??
-        "rounded-2xl border border-border bg-card px-6 py-8 text-center shadow-sm"
+        "mx-auto flex min-h-[240px] max-w-lg flex-col items-center justify-center px-6 py-12 text-center"
       }
       data-testid={
         state === "loading"
@@ -46,14 +46,16 @@ export function ConversationEmptyState({
             : "conversation-empty-state"
       }
     >
-      <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+      <p className="text-xl font-medium tracking-tight text-foreground">
         {title ?? copy.title}
       </p>
-      <p className="mt-2 text-sm text-muted-foreground">
+      <p className="mt-3 text-sm leading-6 text-muted-foreground">
         {description ?? copy.description}
       </p>
       {errorMessage ? (
-        <p className="mt-2 text-sm text-muted-foreground">{errorMessage}</p>
+        <p className="mt-3 text-sm leading-6 text-muted-foreground">
+          {errorMessage}
+        </p>
       ) : null}
       {onRetry ? (
         <button

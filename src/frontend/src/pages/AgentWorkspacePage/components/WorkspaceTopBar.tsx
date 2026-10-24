@@ -1,8 +1,10 @@
+import { useEffect, useRef, useState } from "react";
+import { WorkspaceStagePill } from "./WorkspaceStagePill";
 import type { ConversationTokenUsageSummary } from "@/features/conversation/utils/conversationTokenUsage";
 import { formatAgentWorkingTime } from "@/utils/format-agent-working-time";
 import { formatTokenCount } from "@/utils/format-token-count";
 import type { WorkspaceTheme } from "../theme";
-import type { AgentWorkspaceRun, RunStage, StepStatus } from "../types";
+import type { AgentWorkspaceRun } from "../types";
 import {
   IconBell,
   IconButton,
@@ -25,6 +27,9 @@ type WorkspaceTopBarProps = {
   isStopDisabled?: boolean;
   isStopLoading?: boolean;
   sessionTokenUsage?: ConversationTokenUsageSummary;
+  usageWindowOnly?: boolean;
+  dailyInteractionTimeMs?: number;
+  tenMinuteTokens?: number;
   usageWindowSummary?: {
     totalTokens: number;
     agentWorkingTimeMs: number;
@@ -47,8 +52,19 @@ type WorkspaceTopBarProps = {
   onOpenNotifications?: () => void;
   isNotificationsDisabled?: boolean;
 };
+function labeledMetric(
+  label: string,
+  value: string | undefined,
+  prefix?: RegExp,
+) {
+  const clean = value?.replace(prefix ?? /^$/, "").trim();
+  return !clean || clean === "—" || clean === "-" ? "-" : clean;
+}
 const NOOP = () => {};
 const TOKEN_METRIC_LABEL = "token";
+// Display thresholds for accumulated tokens; these do not enforce a quota.
+const TOKEN_USAGE_ELEVATED = 500_000;
+const TOKEN_USAGE_HIGH = 1_000_000;
 const STAGE_LABEL_ORDER = [
   "Plan",
   "Retrieve",
@@ -68,12 +84,6 @@ const TOP_BAR_STAGE_TO_INTERNAL: Record<
   Validate: ["Guardrails", "Validate"],
   Respond: ["Respond", "Approval"],
 };
-function getStageStatus(stages: RunStage[], candidates: string[]): StepStatus {
-  return (
-    stages.find((stage) => candidates.includes(stage.label))?.status ??
-    "PENDING"
-  );
-}
 function formatTokenMetricText(
   count: number | null | undefined,
   { showZero = false }: { showZero?: boolean } = {},
@@ -113,32 +123,6 @@ function resolveTokenMetricText(
   return "—";
 }
 
-function getStageTone(theme: WorkspaceTheme, status: StepStatus) {
-  if (status === "DONE")
-    return {
-      backgroundColor: theme.surfaceGreen,
-      borderColor: "#a7f3d0",
-      color: theme.success,
-    };
-  if (status === "ACTIVE")
-    return {
-      backgroundColor: theme.surfaceBlue,
-      borderColor: theme.surfaceBlueBorder,
-      color: theme.primaryStrong,
-    };
-  if (status === "BLOCKED")
-    return {
-      backgroundColor: theme.surfaceWarning,
-      borderColor: theme.warningBorder,
-      color: theme.warning,
-    };
-  return {
-    backgroundColor: theme.pillBg,
-    borderColor: theme.pillBorder,
-    color: theme.textSecondary,
-  };
-}
-
 export function WorkspaceTopBar({
   run,
   theme,
@@ -148,6 +132,8 @@ export function WorkspaceTopBar({
   isStopDisabled = false,
   isStopLoading = false,
   sessionTokenUsage,
+  usageWindowOnly = false,
+  dailyInteractionTimeMs,
   usageWindowSummary,
   isRunningPrompt = false,
   approvalPendingCount,
@@ -180,13 +166,87 @@ export function WorkspaceTopBar({
   const notificationItemsLabel = `${notificationCount} attention ${
     notificationCount === 1 ? "item" : "items"
   }`;
+  const previousRun = useRef({ id: run.id, status: run.status });
+  const [completedRunId, setCompletedRunId] = useState<string | null>(null);
+  useEffect(() => {
+    const previous = previousRun.current;
+    previousRun.current = { id: run.id, status: run.status };
+    if (
+      previous.id === run.id &&
+      (previous.status === "RUNNING" || previous.status === "BLOCKED") &&
+      run.status === "COMPLETED"
+    ) {
+      setCompletedRunId(run.id);
+      const timer = window.setTimeout(() => setCompletedRunId(null), 5000);
+      return () => window.clearTimeout(timer);
+    }
+    setCompletedRunId(null);
+  }, [run.id, run.status]);
+  useEffect(() => {
+    if (isRunningPrompt) setCompletedRunId(null);
+  }, [isRunningPrompt]);
+  const showCompletion =
+    completedRunId === run.id && run.status === "COMPLETED";
+  const hasLiveTask =
+    isRunningPrompt ||
+    ((run.status === "RUNNING" || run.status === "BLOCKED") &&
+      run.stages.some(
+        (stage) => stage.status === "ACTIVE" || stage.status === "BLOCKED",
+      ));
+  const visibleStages =
+    showCompletion ||
+    (hasLiveTask && (run.status === "RUNNING" || run.status === "BLOCKED"))
+      ? run.stages
+      : [];
   const normalizedStages = STAGE_LABEL_ORDER.map((stageLabel) => ({
     label: stageLabel,
-    status: getStageStatus(run.stages, TOP_BAR_STAGE_TO_INTERNAL[stageLabel]),
+    stages: visibleStages.filter((stage) =>
+      TOP_BAR_STAGE_TO_INTERNAL[stageLabel].some(
+        (candidate) => candidate.toLowerCase() === stage.label.toLowerCase(),
+      ),
+    ),
   }));
   const isScopeLockBusy = isScopeLockUpdating || isScopeLockLoading;
   const usageWindowHours = usageWindowSummary?.windowHours ?? 24;
-  const usageWindowTitle = `Total Agent working time in the last ${usageWindowHours} hours`;
+  const usageWindowTitle =
+    dailyInteractionTimeMs === undefined
+      ? `Total Agent working time in the last ${usageWindowHours} hours`
+      : "Time interacting with JAI today · resets at midnight IST";
+  // Display thresholds for accumulated agent time, not limits or quotas.
+  const activeHours =
+    dailyInteractionTimeMs !== undefined
+      ? dailyInteractionTimeMs / 3_600_000
+      : usageWindowSummary
+        ? usageWindowSummary.agentWorkingTimeMs / 3_600_000
+        : undefined;
+  const agentUsageLevel =
+    activeHours === undefined
+      ? undefined
+      : activeHours >= (usageWindowHours * 2) / 3
+        ? "High"
+        : activeHours >= usageWindowHours / 3
+          ? "Elevated"
+          : "Normal";
+  const agentUsageColor =
+    agentUsageLevel === "High"
+      ? theme.error
+      : agentUsageLevel === "Elevated"
+        ? theme.warning
+        : theme.success;
+  const tokenUsageLevel = !usageWindowSummary
+    ? undefined
+    : usageWindowSummary.totalTokens >= TOKEN_USAGE_HIGH
+      ? "High"
+      : usageWindowSummary.totalTokens >= TOKEN_USAGE_ELEVATED
+        ? "Elevated"
+        : "Normal";
+  const tokenUsageColor =
+    tokenUsageLevel === "High"
+      ? theme.error
+      : tokenUsageLevel === "Elevated"
+        ? theme.warning
+        : theme.success;
+  const tokenUsageTitle = `Accumulated token consumption across all your runs in the last ${usageWindowHours} hours`;
 
   return (
     <header
@@ -203,102 +263,199 @@ export function WorkspaceTopBar({
       >
         <TopBarPill
           theme={theme}
-          style={{
-            backgroundColor: theme.surfaceBlue,
-            borderColor: theme.surfaceBlueBorder,
-            color: theme.primaryStrong,
-          }}
           className="shrink-0 whitespace-nowrap"
+          ariaLabel="Environment"
         >
-          {run.display?.environmentChipText ?? run.environment}
+          {labeledMetric(
+            "Environment",
+            run.display?.environmentChipText ?? run.environment,
+          )}
         </TopBarPill>
         <TopBarPill
           theme={theme}
-          style={{
-            backgroundColor: theme.surfaceGreen,
-            borderColor: theme.pillBorder,
-            color: theme.success,
-          }}
           className="shrink-0 whitespace-nowrap"
+          ariaLabel="Scope"
         >
           <IconLock theme={theme} className="mr-1.5" />
-          {run.display?.scopeChipText ?? run.scope}
+          {labeledMetric("Scope", run.display?.scopeChipText ?? run.scope)}
         </TopBarPill>
-        <TopBarPill theme={theme} className="shrink-0 whitespace-nowrap">
-          {run.display?.tenantChipText ?? run.tenant}
+        <TopBarPill
+          theme={theme}
+          className="shrink-0 whitespace-nowrap"
+          ariaLabel="Tenant"
+        >
+          {labeledMetric("Tenant", run.display?.tenantChipText ?? run.tenant)}
         </TopBarPill>
         <TopBarDivider theme={theme} />
         <TopBarPill
           theme={theme}
           style={{
-            backgroundColor: theme.surfaceBlue,
-            borderColor: theme.surfaceBlueBorder,
-            color: theme.primaryStrong,
+            backgroundColor: hasLiveTask ? theme.surfaceBlue : theme.pillBg,
+            borderColor: hasLiveTask
+              ? theme.surfaceBlueBorder
+              : theme.pillBorder,
+            color: hasLiveTask ? theme.primaryStrong : theme.textMuted,
             fontWeight: 600,
+            ...(showCompletion
+              ? {
+                  backgroundColor: theme.surfaceGreen,
+                  borderColor: theme.successBorder,
+                  color: theme.success,
+                }
+              : {}),
           }}
           className="shrink-0 whitespace-nowrap text-[11px]"
         >
-          <StatusDot color={theme.primaryStrong} />
-          {run.display?.statusText ?? run.status}
+          {(showCompletion || hasLiveTask) && (
+            <StatusDot
+              color={showCompletion ? theme.success : theme.primaryStrong}
+            />
+          )}
+          {showCompletion
+            ? "COMPLETED"
+            : hasLiveTask
+              ? isRunningPrompt
+                ? "RUNNING"
+                : (run.display?.statusText ?? run.status)
+              : "No task"}
         </TopBarPill>
-        {normalizedStages.map(({ label, status }) => (
-          <TopBarPill
+        {normalizedStages.map(({ label, stages }) => (
+          <WorkspaceStagePill
             key={label}
+            label={label}
+            stages={stages}
+            runStatus={run.status}
             theme={theme}
-            className="h-5 shrink-0 whitespace-nowrap rounded px-1.5 text-[10px]"
-            ariaLabel={`${label} stage, ${status.toLowerCase()}`}
-            ariaCurrent={status === "ACTIVE" ? "step" : undefined}
-            style={getStageTone(theme, status)}
-          >
-            {label}
-          </TopBarPill>
+          />
         ))}
         <TopBarPill
           theme={theme}
           className="h-5 shrink-0 whitespace-nowrap rounded px-1.5 text-[10px]"
         >
-          {run.display?.metricsText?.step ??
-            `step ${run.currentStep}/${run.totalSteps}`}
+          {labeledMetric(
+            "Steps",
+            run.display?.metricsText?.step ??
+              `${run.currentStep}/${run.totalSteps}`,
+            /^step\s*/i,
+          )}
         </TopBarPill>
         <TopBarPill
           theme={theme}
           className="h-5 shrink-0 whitespace-nowrap rounded px-1.5 text-[10px]"
         >
-          {run.display?.metricsText?.elapsed ?? run.startedAt}
+          {labeledMetric("Run time", run.display?.metricsText?.elapsed)}
         </TopBarPill>
         <TopBarPill
           theme={theme}
           className="h-5 shrink-0 whitespace-nowrap rounded px-1.5 text-[10px]"
         >
-          {run.display?.metricsText?.events ?? `∞ ${run.metrics.eventCount}`}
+          {labeledMetric(
+            "Events",
+            run.display?.metricsText?.events ?? String(run.metrics.eventCount),
+            /^∞\s*/,
+          )}
         </TopBarPill>
         <TopBarPill
           theme={theme}
           className="h-5 shrink-0 whitespace-nowrap rounded px-1.5 text-[10px]"
         >
-          {run.display?.metricsText?.p95 ?? `p95 ${run.metrics.p95Ms}ms`}
+          {labeledMetric(
+            "Latency (p95)",
+            run.display?.metricsText?.p95 ??
+              (run.metrics.p95Ms > 0 ? `${run.metrics.p95Ms}ms` : undefined),
+            /^p95\s*/i,
+          )}
         </TopBarPill>
         <TopBarPill
           theme={theme}
           className="h-5 shrink-0 whitespace-nowrap rounded px-1.5 text-[10px]"
+          ariaLabel={tokenUsageTitle}
+          title={
+            usageWindowOnly
+              ? `${tokenUsageTitle}. ${tokenUsageLevel ?? "Loading usage"}. Green: below 500,000. Amber: 500,000–999,999. Red: 1,000,000 or more. Display thresholds; usage refreshes every minute.`
+              : tokenUsageTitle
+          }
+          style={
+            usageWindowOnly && tokenUsageLevel
+              ? {
+                  color: tokenUsageColor,
+                  backgroundColor:
+                    tokenUsageLevel === "High"
+                      ? theme.surfaceError
+                      : tokenUsageLevel === "Elevated"
+                        ? theme.surfaceWarning
+                        : theme.surfaceGreen,
+                  borderColor:
+                    tokenUsageLevel === "High"
+                      ? theme.surfaceErrorBorder
+                      : tokenUsageLevel === "Elevated"
+                        ? theme.warningBorder
+                        : theme.successBorder,
+                }
+              : undefined
+          }
         >
-          {resolveTokenMetricText(run, sessionTokenUsage, usageWindowSummary)}
+          {usageWindowOnly
+            ? `Tokens · 24h ${usageWindowSummary ? formatTokenCount(usageWindowSummary.totalTokens) || "0" : "—"}`
+            : resolveTokenMetricText(
+                run,
+                sessionTokenUsage,
+                usageWindowSummary,
+              )}
         </TopBarPill>
         <TopBarPill
           theme={theme}
           className="h-5 shrink-0 whitespace-nowrap rounded px-1.5 text-[10px]"
           ariaLabel={usageWindowTitle}
-          title={usageWindowTitle}
+          title={`${usageWindowTitle}. ${dailyInteractionTimeMs !== undefined ? "This browser: counts send-to-response time only; idle tab time is excluded. " : ""}Green: below ${usageWindowHours / 3} hours; amber: ${usageWindowHours / 3}–${(usageWindowHours * 2) / 3} hours; red: ${(usageWindowHours * 2) / 3} hours or more. Display thresholds, not quotas.`}
+          style={
+            agentUsageLevel
+              ? {
+                  color: agentUsageColor,
+                  backgroundColor:
+                    agentUsageLevel === "High"
+                      ? theme.surfaceError
+                      : agentUsageLevel === "Elevated"
+                        ? theme.surfaceWarning
+                        : theme.surfaceGreen,
+                  borderColor:
+                    agentUsageLevel === "High"
+                      ? theme.surfaceErrorBorder
+                      : agentUsageLevel === "Elevated"
+                        ? theme.warningBorder
+                        : theme.successBorder,
+                }
+              : undefined
+          }
         >
-          {usageWindowSummary
-            ? `agent ${formatAgentWorkingTime(usageWindowSummary.agentWorkingTimeMs)}`
-            : "agent —"}
+          {dailyInteractionTimeMs !== undefined
+            ? `Agent active · Today ${formatAgentWorkingTime(dailyInteractionTimeMs)}`
+            : usageWindowSummary
+              ? `Agent active · ${usageWindowHours}h ${formatAgentWorkingTime(usageWindowSummary.agentWorkingTimeMs)}`
+              : "Agent active · 24h Loading…"}
+          {agentUsageLevel && (
+            <span className="ml-1.5 inline-flex items-center gap-1 text-[9px] font-semibold">
+              <span
+                aria-hidden="true"
+                className="inline-block size-1.5 rounded-full"
+                style={{ backgroundColor: agentUsageColor }}
+              />
+              {agentUsageLevel}
+            </span>
+          )}
         </TopBarPill>
         <TopBarPill
           theme={theme}
           className="h-5 shrink-0 whitespace-nowrap rounded px-1.5 text-[10px]"
         >
-          {run.display?.metricsText?.cost ?? `$ ${run.metrics.costUsd}`}
+          {labeledMetric(
+            "Cost (USD)",
+            run.display?.metricsText?.cost ??
+              (run.metrics.costUsd > 0
+                ? String(run.metrics.costUsd)
+                : undefined),
+            /^\$\s*/,
+          )}
         </TopBarPill>
         <TopBarDivider theme={theme} />
       </div>

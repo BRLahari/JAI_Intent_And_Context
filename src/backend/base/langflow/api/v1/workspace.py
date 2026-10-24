@@ -171,6 +171,7 @@ async def get_shared_workspace_usage_window(
     current_user: CurrentActiveUser,
     source_flow_id: UUID,
     window_hours: Annotated[int, Query(ge=1, le=168)] = 24,
+    window_minutes: Annotated[int | None, Query(ge=1, le=10080)] = None,
 ) -> WorkspaceUserUsageWindowResponse:
     """Return current-user shared Agent Workspace usage for a rolling UTC window."""
     _require_shared_workspace_identity(request)
@@ -179,6 +180,7 @@ async def get_shared_workspace_usage_window(
         current_user=current_user,
         source_flow_id=source_flow_id,
         window_hours=window_hours,
+        window_minutes=window_minutes,
     )
 
 
@@ -188,6 +190,7 @@ async def get_workspace_usage_window(
     current_user: CurrentActiveUser,
     flow_id: Annotated[UUID | None, Query()] = None,
     window_hours: Annotated[int, Query(ge=1, le=168)] = 24,
+    window_minutes: Annotated[int | None, Query(ge=1, le=10080)] = None,
 ) -> WorkspaceUserUsageWindowResponse:
     """Return current-user Agent Workspace usage for a rolling UTC window."""
     return await WorkspaceRunService.get_user_usage_window(
@@ -195,6 +198,7 @@ async def get_workspace_usage_window(
         current_user=current_user,
         flow_id=flow_id,
         window_hours=window_hours,
+        window_minutes=window_minutes,
     )
 
 

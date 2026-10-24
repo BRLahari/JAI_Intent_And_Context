@@ -2,6 +2,8 @@ import type { ConversationMessage } from "../contracts/conversationTypes";
 import { formatConversationTimestamp } from "../utils/normalizeConversationMessage";
 import { resolveConversationDisplayName } from "../utils/resolveConversationDisplayName";
 
+import { ConversationResponseMetrics } from "./ConversationResponseMetrics";
+
 export type ConversationMessageHeaderProps = {
   message: ConversationMessage;
   currentUserName?: string | null;
@@ -21,9 +23,11 @@ export function ConversationMessageHeader({
   const displayTimestamp = formatConversationTimestamp(message.timestamp);
 
   return (
-    <div className="flex flex-wrap items-center gap-2 text-xs">
-      <span className="font-medium text-foreground">{displayName}</span>
-      {message.category ? (
+    <div className="flex min-h-8 w-full flex-wrap items-center gap-x-3 gap-y-2 pr-16 text-xs">
+      <span className="text-sm font-semibold tracking-tight text-foreground">
+        {displayName}
+      </span>
+      {message.category && message.category !== "message" ? (
         <span className="rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
           {message.category}
         </span>
@@ -47,17 +51,23 @@ export function ConversationMessageHeader({
       ) : null}
       {displayTimestamp ? (
         <>
-          <span className="text-muted-foreground">{displayTimestamp}</span>
+          <time
+            dateTime={message.timestamp}
+            className="text-[11px] tabular-nums text-muted-foreground/80"
+          >
+            {displayTimestamp}
+          </time>
           {(() => {
             const hour = Number(displayTimestamp.slice(11, 13));
             return Number.isFinite(hour) ? (
-              <span className="text-muted-foreground">
+              <span className="-ml-2 text-[11px] text-muted-foreground/80">
                 {hour >= 12 ? "PM" : "AM"}
               </span>
             ) : null;
           })()}
         </>
       ) : null}
+      <ConversationResponseMetrics message={message} />
     </div>
   );
 }

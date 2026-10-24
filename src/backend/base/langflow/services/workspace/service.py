@@ -58,6 +58,7 @@ from langflow.services.database.models.workspace import (
 from langflow.services.deps import get_answer_cache_service, get_queue_service, session_scope
 from langflow.services.tracing.formatting import safe_int_tokens
 from langflow.services.workspace.attachments import WorkspaceAttachmentStorageAdapter
+from langflow.services.workspace.response_usage import record_response_elapsed
 from langflow.services.workspace.schemas import (
     WorkspaceApprovalRequestListResponse,
     WorkspaceApprovalRequestRead,
@@ -128,6 +129,7 @@ from langflow.services.workspace.schemas import (
     WorkspaceUserUsageWindowResponse,
 )
 from langflow.services.workspace.session_title_generation import WorkspaceSessionTitleGenerationService
+from langflow.services.workspace.stage_progress import finish_task_stages, initialize_task_stages, update_task_stages
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -1424,14 +1426,18 @@ class WorkspaceRunService:
         current_user: User,
         *,
         window_hours: int = 24,
+        window_minutes: int | None = None,
         flow_id: UUID | None = None,
         source_flow_id: UUID | None = None,
         now: datetime | None = None,
     ) -> WorkspaceUserUsageWindowResponse:
         """Aggregate the current user's read-only Agent Workspace usage over a rolling UTC window."""
         safe_window_hours = min(168, max(1, int(window_hours or 24)))
+        safe_window_minutes = (
+            min(10080, max(1, window_minutes)) if window_minutes is not None else safe_window_hours * 60
+        )
         window_end = WorkspaceRunService._normalize_usage_window_now(now)
-        window_start = window_end - timedelta(hours=safe_window_hours)
+        window_start = window_end - timedelta(minutes=safe_window_minutes)
 
         scope: Literal["global", "flow", "shared_flow"]
         resolved_flow_id: UUID | None = flow_id
@@ -1639,7 +1645,8 @@ class WorkspaceRunService:
         return WorkspaceUserUsageWindowResponse(
             window_start=window_start,
             window_end=window_end,
-            window_hours=safe_window_hours,
+            window_hours=safe_window_minutes / 60,
+            window_minutes=safe_window_minutes,
             total_tokens=total_tokens,
             agent_working_time_ms=agent_working_time_ms,
             run_count=len(candidate_runs),
@@ -6158,7 +6165,9 @@ class WorkspaceRunService:
                             ]
                         )
                         for envelope in initial_envelopes:
-                            yield _workspace_sse_payload(envelope)
+                            yield _workspace_sse_payload(
+                                await record_response_elapsed(session, envelope, started_at=message.timestamp)
+                            )
                         return
 
                     # Answer reuse. In shadow mode the lookup only records what it
@@ -6260,7 +6269,9 @@ class WorkspaceRunService:
                             ),
                             WorkspaceRunService._build_run_event_stream_envelope(completion_event),
                         ]:
-                            yield _workspace_sse_payload(envelope)
+                            yield _workspace_sse_payload(
+                                await record_response_elapsed(session, envelope, started_at=message.timestamp)
+                            )
                         # Returning here skips the whole build path, including the
                         # record() call at the tail -- which must not run, or it would
                         # overwrite the entry's stored answer with this run's empty
@@ -6331,7 +6342,9 @@ class WorkspaceRunService:
                             ]
                         )
                         for envelope in initial_envelopes:
-                            yield _workspace_sse_payload(envelope)
+                            yield _workspace_sse_payload(
+                                await record_response_elapsed(session, envelope, started_at=message.timestamp)
+                            )
                         return
                     _, queue_event_manager, event_task, _ = queue_service.get_queue_data(job_id)
                     build_started_event = WorkspaceRunEvent(
@@ -6354,7 +6367,9 @@ class WorkspaceRunService:
                     await session.refresh(build_started_event)
                     initial_envelopes.append(WorkspaceRunService._build_run_event_stream_envelope(build_started_event))
                     for envelope in initial_envelopes:
-                        yield _workspace_sse_payload(envelope)
+                        yield _workspace_sse_payload(
+                            await record_response_elapsed(session, envelope, started_at=message.timestamp)
+                        )
                     if title_event_task is not None and title_event_task.done():
                         title_event = await WorkspaceRunService._completed_session_title_generation_event(
                             title_event_task
@@ -6383,7 +6398,9 @@ class WorkspaceRunService:
                             status_value = status_payload.get("status") if isinstance(status_payload, dict) else None
                             completed = completed or status_value == WorkspaceRunStatus.COMPLETED.value
                             failed = failed or status_value == WorkspaceRunStatus.FAILED.value
-                        yield _workspace_sse_payload(envelope)
+                        yield _workspace_sse_payload(
+                            await record_response_elapsed(session, envelope, started_at=message.timestamp)
+                        )
                         if not title_event_emitted and title_event_task is not None and title_event_task.done():
                             title_event = await WorkspaceRunService._completed_session_title_generation_event(
                                 title_event_task
@@ -6452,7 +6469,9 @@ class WorkspaceRunService:
                     WorkspaceRunService._update_build_stream_state_for_envelope(
                         build_stream_state, token_envelope, payload.text
                     )
-                    yield _workspace_sse_payload(token_envelope)
+                    yield _workspace_sse_payload(
+                        await record_response_elapsed(session, token_envelope, started_at=message.timestamp)
+                    )
                 completion_event = await WorkspaceRunService._mark_run_completed(session, run)
                 yield _workspace_sse_payload(WorkspaceRunService._build_run_event_stream_envelope(completion_event))
             else:
@@ -6471,7 +6490,9 @@ class WorkspaceRunService:
                         WorkspaceRunService._update_build_stream_state_for_envelope(
                             build_stream_state, envelope, payload.text
                         )
-                        yield _workspace_sse_payload(envelope)
+                        yield _workspace_sse_payload(
+                            await record_response_elapsed(session, envelope, started_at=message.timestamp)
+                        )
                     if build_stream_state.last_fallback_candidate_outcome == "policy_denied":
                         terminal_event = await WorkspaceRunService._mark_run_failed(
                             session,
@@ -6492,7 +6513,9 @@ class WorkspaceRunService:
                         error="Workspace build ended without a visible assistant response",
                         since_message_id_or_timestamp=message,
                     ):
-                        yield _workspace_sse_payload(envelope)
+                        yield _workspace_sse_payload(
+                            await record_response_elapsed(session, envelope, started_at=message.timestamp)
+                        )
 
         # Every completion path converges here, so recording happens once rather than
         # being duplicated across each _mark_run_completed call site. Only successful
@@ -6794,6 +6817,34 @@ class WorkspaceRunService:
         first_event_seen = False
         build_started_at = asyncio.get_running_loop().time()
         raw_build_event_counts: Counter[str] = Counter()
+        graph_tasks = await initialize_task_stages(session, run)
+
+        async def stage_envelope():
+            event = WorkspaceRunEvent(
+                run_id=run.id,
+                sequence=await WorkspaceRunService._next_event_sequence(session, run.id),
+                event_type="run.stage.updated",
+                actor="system",
+                summary="Graph task progress updated",
+                payload_json={
+                    "stages": [
+                        {
+                            "id": str(task.id),
+                            "label": task.label,
+                            "status": task.status.value,
+                            "taskLabel": (task.metadata_json or {}).get("task_label"),
+                        }
+                        for task in graph_tasks.values()
+                    ]
+                },
+            )
+            session.add(event)
+            await session.commit()
+            await session.refresh(event)
+            return WorkspaceRunService._build_run_event_stream_envelope(event)
+
+        if graph_tasks:
+            yield await stage_envelope()
 
         async def cancel_running_build_task() -> None:
             from langflow.api.build import cancel_flow_build
@@ -7035,6 +7086,11 @@ class WorkspaceRunService:
                 state.event_counts[str(event_type)] = state.event_counts.get(str(event_type), 0) + 1
                 raw_data = raw_event.get("data")
                 data = raw_data if isinstance(raw_data, dict) else {}
+                changed_tasks = update_task_stages(graph_tasks, event_type, data)
+                if changed_tasks:
+                    for task in changed_tasks:
+                        session.add(task)
+                    yield await stage_envelope()
                 if event_type not in {
                     "end_vertex",
                     "vertex.end",
@@ -9578,6 +9634,7 @@ class WorkspaceRunService:
 
     @staticmethod
     async def _mark_run_completed(session: AsyncSession, run: WorkspaceRun) -> WorkspaceRunEvent:
+        await finish_task_stages(session, run, failed=False)
         previous_status = run.status
         run.status = WorkspaceRunStatus.COMPLETED
         run.updated_at = datetime.now(timezone.utc)
@@ -9602,6 +9659,7 @@ class WorkspaceRunService:
         summary: str,
         error_payload: dict[str, Any],
     ) -> WorkspaceRunEvent:
+        await finish_task_stages(session, run, failed=True)
         previous_status = run.status
         run.status = WorkspaceRunStatus.FAILED
         run.updated_at = datetime.now(timezone.utc)

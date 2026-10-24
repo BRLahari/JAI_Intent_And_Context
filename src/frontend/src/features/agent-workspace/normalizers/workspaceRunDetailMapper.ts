@@ -352,6 +352,7 @@ export const mapWorkspaceRunDetail = (
       id: stage.id,
       label: stage.label,
       status: asStepStatus(stage.status),
+      taskLabel: stage.taskLabel,
     })),
     plan: (richDetail.plan ?? []).map((step) => ({
       id: step.id,
@@ -551,7 +552,12 @@ export const getWorkspaceRunDetailUiSignature = (run: AgentWorkspaceRun) =>
         run.display?.unreadNotificationsCount,
       runHeaderChipValues: run.display?.runHeaderChipValues,
     },
-    stages: run.stages.map(({ id, label, status }) => ({ id, label, status })),
+    stages: run.stages.map(({ id, label, status, taskLabel }) => ({
+      id,
+      label,
+      status,
+      taskLabel,
+    })),
     metrics: run.metrics,
     approval: run.approval,
     uncertainty: run.uncertainty,

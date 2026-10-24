@@ -1,6 +1,13 @@
 import type { ConversationMessage } from "../contracts/conversationTypes";
 
-const PLACEHOLDER_NAMES = new Set(["-", "—", "–", "unknown", "null", "undefined"]);
+const PLACEHOLDER_NAMES = new Set([
+  "-",
+  "—",
+  "–",
+  "unknown",
+  "null",
+  "undefined",
+]);
 const GENERIC_ASSISTANT_NAMES = new Set(["machine", "ai", "assistant", "bot"]);
 const GENERIC_USER_NAMES = new Set(["human", "user", "workspace user", "you"]);
 
@@ -52,7 +59,7 @@ export function resolveConversationDisplayName({
       return senderName;
     }
 
-    return trimName(runAgentName) ?? "AI";
+    return "JAI";
   }
 
   if (message.role === "tool") {

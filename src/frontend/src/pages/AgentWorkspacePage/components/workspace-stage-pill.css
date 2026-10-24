@@ -1,0 +1,21 @@
+.workspace-stage-fill {
+  transition:
+    width 600ms linear,
+    background-color 600ms ease;
+}
+
+.workspace-stage-liquid::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 5px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 25%);
+  box-shadow: -2px 0 6px rgb(255 255 255 / 15%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-stage-fill {
+    transition: none;
+  }
+}

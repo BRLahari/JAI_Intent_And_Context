@@ -238,7 +238,7 @@ export const useWorkspaceTraceConsoleData = ({
   workspaceRunForChrome,
 }: UseWorkspaceTraceConsoleDataParams) => {
   const [traceConsoleTab, setTraceConsoleTab] = useState<TraceTab>("timeline");
-  const [traceCollapsed, setTraceCollapsed] = useState(false);
+  const [traceCollapsed, setTraceCollapsed] = useState(true);
   const isPersistedRunSelected =
     Boolean(selectedRunId) && !isLocalShellWorkspaceSession(selectedSession);
   const consoleTraceEnabled =
@@ -338,9 +338,9 @@ export const useWorkspaceTraceConsoleData = ({
       consoleGuardrailsSummary.status === "failed";
     const hasConsoleGuardrailsData = Boolean(
       guardrailsQuery.data &&
-      (hasMeaningfulConsoleGuardrailsSummary ||
-        consoleGuardrailChecks.length > 0 ||
-        consoleGuardrailEvents.length > 0),
+        (hasMeaningfulConsoleGuardrailsSummary ||
+          consoleGuardrailChecks.length > 0 ||
+          consoleGuardrailEvents.length > 0),
     );
 
     // Bottom console diagnostics are intentionally modeled independently from

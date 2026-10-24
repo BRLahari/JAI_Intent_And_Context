@@ -56,6 +56,7 @@ export interface WorkspaceRunStageRead {
   position?: number;
   startedAt?: string | null;
   completedAt?: string | null;
+  taskLabel?: string | null;
 }
 
 export interface WorkspaceRunPlanStepRead {

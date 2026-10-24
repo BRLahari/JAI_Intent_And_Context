@@ -47,13 +47,13 @@ describe("resolveConversationDisplayName", () => {
         message: message({ role: "assistant", senderName: "assistant" }),
         runAgentName: "Workspace Agent",
       }),
-    ).toBe("Workspace Agent");
+    ).toBe("JAI");
     expect(
       resolveConversationDisplayName({
         message: message({ role: "assistant", senderName: "-" }),
         runAgentName: "-",
       }),
-    ).toBe("AI");
+    ).toBe("JAI");
   });
 
   it("falls back tool and unknown display names", () => {

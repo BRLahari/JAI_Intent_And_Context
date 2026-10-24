@@ -836,14 +836,17 @@ export function WorkspacePromptInput({
     };
 
     if (onSubmitPrompt) {
+      setPrompt("");
       try {
         const submitResult = await onSubmitPrompt(payload);
         if (isAcceptedSubmitResult(submitResult)) {
-          setPrompt("");
           setPendingFiles([]);
+        } else {
+          setPrompt((current) => current || payload.text);
         }
       } catch {
-        // Preserve composer text and pending file chips so users can retry.
+        // Restore failed drafts without overwriting text typed during the request.
+        setPrompt((current) => current || payload.text);
       }
       return;
     }

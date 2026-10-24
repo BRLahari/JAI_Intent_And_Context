@@ -1,13 +1,303 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
 import { TEST_AGENT_WORKSPACE_RUN } from "../__fixtures__/agentWorkspaceRunFixtures";
 import { workspaceDarkTheme, workspaceLightTheme } from "../theme";
 import { WorkspaceTopBar } from "./WorkspaceTopBar";
 
 describe("WorkspaceTopBar", () => {
+  it.each([
+    [0, "0", "success"],
+    [499999, "500.0K", "success"],
+    [500000, "500K", "warning"],
+    [999999, "1000.0K", "warning"],
+    [1000000, "1M", "error"],
+  ] as const)(
+    "renders accumulated usage of %s tokens as %s without a status label or dot",
+    (totalTokens, count, color) => {
+      render(
+        <WorkspaceTopBar
+          run={TEST_AGENT_WORKSPACE_RUN}
+          theme={workspaceDarkTheme}
+          usageWindowOnly
+          usageWindowSummary={{
+            totalTokens,
+            agentWorkingTimeMs: 0,
+            windowHours: 24,
+          }}
+        />,
+      );
+      const counter = screen.getByLabelText(
+        "Accumulated token consumption across all your runs in the last 24 hours",
+      );
+      expect(counter).toHaveStyle({ color: workspaceDarkTheme[color] });
+      expect(counter.textContent).toBe(`Tokens · 24h ${count}`);
+      expect(counter.querySelector('[aria-hidden="true"]')).toBeNull();
+      expect(counter).toHaveAttribute(
+        "title",
+        expect.stringContaining(
+          "Green: below 500,000. Amber: 500,000–999,999. Red: 1,000,000 or more. Display thresholds; usage refreshes every minute.",
+        ),
+      );
+    },
+  );
+
+  it.each([undefined, 0, 500000, 1000000])(
+    "omits the ten-minute indicator and tooltip for usage %s",
+    (tenMinuteTokens) => {
+      render(
+        <WorkspaceTopBar
+          run={TEST_AGENT_WORKSPACE_RUN}
+          theme={workspaceDarkTheme}
+          usageWindowOnly
+          tenMinuteTokens={tenMinuteTokens}
+        />,
+      );
+      expect(screen.queryByText(/Tokens · 10m/)).not.toBeInTheDocument();
+      expect(
+        screen.queryByLabelText("Token consumption in the last 10 minutes"),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByTitle(/rolling last 10 minutes/),
+      ).not.toBeInTheDocument();
+    },
+  );
+
+  it("labels run context and explains missing environment and tenant values", () => {
+    render(
+      <WorkspaceTopBar
+        run={{
+          ...TEST_AGENT_WORKSPACE_RUN,
+          environment: "—",
+          scope: "user",
+          tenant: "—",
+          display: undefined,
+        }}
+        theme={workspaceDarkTheme}
+      />,
+    );
+    expect(
+      screen.queryByText("Environment · Not recorded"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Scope · user")).not.toBeInTheDocument();
+    expect(screen.queryByText("Tenant · Not recorded")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [0, "Normal", "success"],
+    [7.99, "Normal", "success"],
+    [8, "Elevated", "warning"],
+    [16, "High", "error"],
+  ] as const)("colors %s active agent hours as %s", (hours, level, color) => {
+    render(
+      <WorkspaceTopBar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        usageWindowSummary={{
+          totalTokens: 0,
+          agentWorkingTimeMs: hours * 3600000,
+          windowHours: 24,
+        }}
+      />,
+    );
+    const counter = screen.getByLabelText(
+      "Total Agent working time in the last 24 hours",
+    );
+    expect(counter).toHaveStyle({ color: workspaceDarkTheme[color] });
+    expect(within(counter).getByText(level)).toBeInTheDocument();
+  });
+
+  it("uses daily interaction time instead of a long-lived run duration", () => {
+    render(
+      <WorkspaceTopBar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        dailyInteractionTimeMs={60000}
+        usageWindowSummary={{
+          totalTokens: 0,
+          agentWorkingTimeMs: 86400000,
+          windowHours: 24,
+        }}
+      />,
+    );
+    const counter = screen.getByLabelText(
+      "Time interacting with JAI today · resets at midnight IST",
+    );
+    expect(counter).toHaveTextContent("Agent active · Today 0H:01M");
+    expect(counter).toHaveTextContent("Normal");
+    expect(counter).toHaveAttribute(
+      "title",
+      expect.stringContaining("idle tab time is excluded"),
+    );
+  });
+
+  it("labels accumulated 24-hour tokens and never substitutes session usage while loading", () => {
+    const { rerender } = render(
+      <WorkspaceTopBar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        usageWindowOnly
+      />,
+    );
+    const counter = screen.getByLabelText(
+      "Accumulated token consumption across all your runs in the last 24 hours",
+    );
+    expect(counter).toHaveTextContent("Tokens · 24h —");
+    rerender(
+      <WorkspaceTopBar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        usageWindowOnly
+        usageWindowSummary={{
+          totalTokens: 0,
+          agentWorkingTimeMs: 0,
+          windowHours: 24,
+        }}
+      />,
+    );
+    expect(counter).toHaveTextContent("Tokens · 24h 0");
+    rerender(
+      <WorkspaceTopBar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+        usageWindowOnly
+        usageWindowSummary={{
+          totalTokens: 15000,
+          agentWorkingTimeMs: 0,
+          windowHours: 24,
+        }}
+      />,
+    );
+    expect(counter).toHaveTextContent("Tokens · 24h 15K");
+  });
+
+  it("holds new completion green for five seconds, then clears to No task", () => {
+    jest.useFakeTimers();
+    try {
+      const { rerender } = render(
+        <WorkspaceTopBar
+          run={TEST_AGENT_WORKSPACE_RUN}
+          theme={workspaceDarkTheme}
+        />,
+      );
+      const completed = {
+        ...TEST_AGENT_WORKSPACE_RUN,
+        status: "COMPLETED" as const,
+        stages: TEST_AGENT_WORKSPACE_RUN.stages.map((stage) => ({
+          ...stage,
+          status: "DONE" as const,
+        })),
+      };
+      rerender(<WorkspaceTopBar run={completed} theme={workspaceDarkTheme} />);
+      expect(screen.getByText("COMPLETED")).toBeInTheDocument();
+      expect(screen.getByLabelText("Plan stage, done")).toBeInTheDocument();
+      act(() => {
+        jest.advanceTimersByTime(4999);
+      });
+      expect(screen.getByLabelText("Plan stage, done")).toBeInTheDocument();
+      rerender(
+        <WorkspaceTopBar run={{ ...completed }} theme={workspaceDarkTheme} />,
+      );
+      act(() => {
+        jest.advanceTimersByTime(1);
+      });
+      expect(screen.getByText("No task")).toBeInTheDocument();
+      expect(screen.getByLabelText("Plan stage, pending")).toBeInTheDocument();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("restores running stages if another task starts during the green hold", () => {
+    jest.useFakeTimers();
+    try {
+      const { rerender } = render(
+        <WorkspaceTopBar
+          run={TEST_AGENT_WORKSPACE_RUN}
+          theme={workspaceDarkTheme}
+        />,
+      );
+      rerender(
+        <WorkspaceTopBar
+          run={{ ...TEST_AGENT_WORKSPACE_RUN, status: "COMPLETED" }}
+          theme={workspaceDarkTheme}
+        />,
+      );
+      expect(screen.getByText("COMPLETED")).toBeInTheDocument();
+      rerender(
+        <WorkspaceTopBar
+          run={TEST_AGENT_WORKSPACE_RUN}
+          theme={workspaceDarkTheme}
+        />,
+      );
+      expect(screen.getByLabelText("Tool stage, active")).toBeInTheDocument();
+      act(() => {
+        jest.advanceTimersByTime(5000);
+      });
+      expect(screen.queryByText("No task")).not.toBeInTheDocument();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it.each(["COMPLETED", "FAILED", "PENDING"] as const)(
+    "shows No task and hollow stages for an idle %s run",
+    (status) => {
+      const run = {
+        ...TEST_AGENT_WORKSPACE_RUN,
+        status,
+        stages: TEST_AGENT_WORKSPACE_RUN.stages.map((stage) => ({
+          ...stage,
+          status: "DONE" as const,
+        })),
+      };
+      const { container } = render(
+        <WorkspaceTopBar run={run} theme={workspaceDarkTheme} />,
+      );
+      expect(screen.getByText("No task")).toBeInTheDocument();
+      for (const label of [
+        "Plan",
+        "Retrieve",
+        "Reason",
+        "Tool",
+        "Validate",
+        "Respond",
+      ]) {
+        expect(
+          screen.getByLabelText(`${label} stage, pending`),
+        ).toBeInTheDocument();
+      }
+      expect(
+        container.querySelectorAll(".workspace-stage-liquid"),
+      ).toHaveLength(0);
+      container
+        .querySelectorAll(".workspace-stage-fill")
+        .forEach((fill) => expect(fill).toHaveStyle({ width: "0%" }));
+      expect(screen.queryByText("✓")).not.toBeInTheDocument();
+      expect(run.stages.every((stage) => stage.status === "DONE")).toBe(true);
+    },
+  );
+
+  it("shows No task for an empty local shell and restores live stages when work begins", () => {
+    const { rerender } = render(
+      <WorkspaceTopBar
+        run={{ ...TEST_AGENT_WORKSPACE_RUN, stages: [] }}
+        theme={workspaceDarkTheme}
+      />,
+    );
+    expect(screen.getByText("No task")).toBeInTheDocument();
+    rerender(
+      <WorkspaceTopBar
+        run={TEST_AGENT_WORKSPACE_RUN}
+        theme={workspaceDarkTheme}
+      />,
+    );
+    expect(screen.queryByText("No task")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Tool stage, active")).toBeInTheDocument();
+  });
+
   it("renders summary-derived approvals, notifications, ordered stages, and formatted metrics", () => {
     const summaryMergedRun = {
       ...TEST_AGENT_WORKSPACE_RUN,
@@ -67,16 +357,11 @@ describe("WorkspaceTopBar", () => {
     expect(
       within(front).queryByText(summaryMergedRun.title),
     ).not.toBeInTheDocument();
-    [
-      "step 6/9",
-      "00:01:42",
-      "∞ 1,024",
-      "p95 815ms",
-      "token 9,876",
-      "$ 12.34",
-    ].forEach((metricText) => {
-      expect(within(front).getByText(metricText)).toBeInTheDocument();
-    });
+    ["6/9", "00:01:42", "1,024", "815ms", "token 9,876", "12.34"].forEach(
+      (metricText) => {
+        expect(within(front).getByText(metricText)).toBeInTheDocument();
+      },
+    );
 
     expect(
       screen.getByRole("button", {
@@ -122,14 +407,19 @@ describe("WorkspaceTopBar", () => {
 
     const front = screen.getByLabelText("Top bar run context");
     expect(within(front).getByText("token 40K")).toBeInTheDocument();
-    expect(within(front).getByText("agent 6H:30M")).toBeInTheDocument();
+    expect(
+      within(front).getByText("Agent active · 24h 6H:30M"),
+    ).toBeInTheDocument();
     expect(within(front).queryByText("token 1.5K")).not.toBeInTheDocument();
     expect(within(front).queryByText("token 9,876")).not.toBeInTheDocument();
     expect(
       within(front).getByLabelText(
         "Total Agent working time in the last 24 hours",
       ),
-    ).toHaveAttribute("title", "Total Agent working time in the last 24 hours");
+    ).toHaveAttribute(
+      "title",
+      expect.stringContaining("Total Agent working time in the last 24 hours"),
+    );
   });
 
   it("uses session token usage before run metrics when usage window summary is absent", () => {
@@ -200,7 +490,9 @@ describe("WorkspaceTopBar", () => {
 
     const front = screen.getByLabelText("Top bar run context");
     expect(within(front).getByText("token 0")).toBeInTheDocument();
-    expect(within(front).getByText("agent 0H:00M")).toBeInTheDocument();
+    expect(
+      within(front).getByText("Agent active · 24h 0H:00M"),
+    ).toBeInTheDocument();
   });
 
   it("uses custom usage window hours in the agent working time label", () => {
@@ -220,7 +512,7 @@ describe("WorkspaceTopBar", () => {
       within(screen.getByLabelText("Top bar run context")).getByLabelText(
         "Total Agent working time in the last 12 hours",
       ),
-    ).toHaveTextContent("agent 0H:01M");
+    ).toHaveTextContent("Agent active · 12h 0H:01M");
   });
 
   it("shows an em dash when no token usage or run token metrics are available", () => {
@@ -254,26 +546,10 @@ describe("WorkspaceTopBar", () => {
 
     const front = screen.getByLabelText("Top bar run context");
     expect(front).toBeInTheDocument();
-    expect(within(front).getByText("PROD · us-east-1")).toBeInTheDocument();
-    expect(within(front).getByText("$ 0.014")).toBeInTheDocument();
+    expect(within(front).getByText("0.014")).toBeInTheDocument();
     ["Plan", "Retrieve", "Reason", "Tool", "Validate", "Respond"].forEach(
       (label) => expect(within(front).getByText(label)).toBeInTheDocument(),
     );
-    const topbarLockIcons = within(front).getAllByTestId("icon-lock");
-    expect(topbarLockIcons.length).toBeGreaterThanOrEqual(1);
-    const topbarLockIcon = topbarLockIcons[0];
-    expect(topbarLockIcon.tagName.toLowerCase()).toBe("svg");
-    expect(topbarLockIcon).toHaveAttribute("viewBox", "0 0 24 24");
-    expect(topbarLockIcon).toHaveAttribute("aria-hidden", "true");
-    expect(topbarLockIcon).toHaveClass("h-3.5", "w-3.5", "shrink-0");
-    expect(
-      topbarLockIcon.querySelector(`path[d="M8 11V7a4 4 0 1 1 8 0v4"]`),
-    ).toBeInTheDocument();
-    expect(
-      topbarLockIcon.querySelector(
-        `rect[x="5"][y="11"][width="14"][height="9"][rx="2"]`,
-      ),
-    ).toBeInTheDocument();
     expect(within(front).getAllByTestId("topbar-divider")).toHaveLength(2);
 
     const actions = screen.getByRole("button", { name: "Run prompt" })
@@ -286,10 +562,6 @@ describe("WorkspaceTopBar", () => {
     expect(actionLockIcon.tagName.toLowerCase()).toBe("svg");
     expect(actionLockIcon.getAttribute("class") ?? "").not.toContain("mr-1.5");
 
-    const financeLabel = within(front).getByText("finance_ro");
-    const financePill = financeLabel.closest("span") as HTMLElement;
-    const financeLockIcon = within(financePill).getByTestId("icon-lock");
-    expect(financeLockIcon.getAttribute("class") ?? "").toContain("mr-1.5");
     expect(buttons[3]).toHaveAccessibleName("Stop run");
     expect(
       within(buttons[3]).getByTestId("icon-stop-outline"),

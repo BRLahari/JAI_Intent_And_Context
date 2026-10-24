@@ -93,6 +93,10 @@ class WorkspaceRunStage(SQLModel, table=True):  # type: ignore[call-arg]
     completed_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
     metadata_json: dict[str, Any] | None = Field(default=None, sa_column=Column(JSON, nullable=True))
 
+    @property
+    def task_label(self) -> str | None:
+        return (self.metadata_json or {}).get("task_label")
+
 
 class WorkspaceToolChoice(SQLModel, table=True):  # type: ignore[call-arg]
     """Tool candidate or selection captured for a run."""

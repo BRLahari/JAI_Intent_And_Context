@@ -6,6 +6,37 @@ import {
 } from "./workspaceRunEventsReducer";
 
 describe("workspaceRunEventsReducer", () => {
+  it.each([false, true])(
+    "applies task snapshots immediately to shared run state (nested=%s)",
+    (nested) => {
+      const stages = [
+        {
+          id: "schema-task",
+          label: "Retrieve",
+          status: "ACTIVE",
+          taskLabel: "PostgreSQL schema discovery",
+        },
+      ];
+      const reduction = reduceWorkspaceRunEvent(
+        {
+          type: "run.stage.updated",
+          data: JSON.stringify({
+            run_id: "run-1",
+            payload: nested ? { payload: { stages } } : { stages },
+          }),
+        },
+        "run-1",
+      );
+      const runs = applyWorkspaceRunEventReduction(
+        { "run-1": { ...TEST_AGENT_WORKSPACE_RUN, id: "run-1", stages: [] } },
+        reduction,
+      );
+      expect(runs["run-1"].stages).toEqual(stages);
+      expect(reduction.shouldRefetchRunDetail).toBe(true);
+      expect(reduction.shouldRefetchTopBar).toBe(true);
+    },
+  );
+
   const refetchFlags = [
     "shouldRefetchRunDetail",
     "shouldRefetchTopBar",

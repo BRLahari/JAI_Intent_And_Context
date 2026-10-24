@@ -1,6 +1,9 @@
-import { deduplicateConversationMessages } from "../utils/deduplicateConversationMessages";
+
 import { cn } from "@/utils/utils";
+
 import type { ConversationMessage } from "../contracts/conversationTypes";
+import { requestsSql } from "../utils/conversationSql";
+import { deduplicateConversationMessages } from "../utils/deduplicateConversationMessages";
 import { isRenderableConversationMessage } from "../utils/normalizeConversationMessage";
 import { ConversationEmptyState } from "./ConversationEmptyState";
 import { ConversationMessage as ConversationMessageArticle } from "./ConversationMessage";
@@ -42,6 +45,18 @@ export function ConversationTimeline({
     isRenderableConversationMessage,
   );
 
+  let sqlRequested = false;
+
+  const sqlRequests = new Map<string, boolean>();
+
+  for (const message of messages) {
+    if (message.role === "user") {
+      sqlRequested = requestsSql(message);
+    }
+
+    sqlRequests.set(message.id, sqlRequested);
+  }
+
   if (isLoading) {
     return <ConversationEmptyState state="loading" />;
   }
@@ -76,21 +91,28 @@ export function ConversationTimeline({
   }
 
   return (
-    <div className={cn("h-full overflow-y-auto", theme?.className, className)}>
+    <div
+      className={cn(
+        "h-full overflow-y-auto",
+        theme?.className,
+        className,
+      )}
+    >
       <div
         className={cn(
-          "mx-auto flex w-full max-w-3xl flex-col gap-6 px-6 py-8",
+          "flex w-full flex-col gap-6 px-6 py-8",
           theme?.centeredColumnClassName,
         )}
         data-testid="conversation-centered-column"
       >
         {renderableMessages.map((message) => (
           <ConversationMessageArticle
+            key={message.id}
             className={theme?.messageClassName}
             currentUserName={currentUserName}
-            key={message.id}
             message={message}
             runAgentName={runAgentName}
+            showSql={sqlRequests.get(message.id)}
           />
         ))}
       </div>
