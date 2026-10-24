@@ -911,3 +911,50 @@ test("keeps identical replies without a shared execution identity", () => {
   );
   expect(screen.getAllByTestId("workspace-message")).toHaveLength(2);
 });
+
+test("reconciles a graph message with the workspace fallback copy in the same turn", () => {
+  render(
+    <ConversationTimeline
+      messages={[
+        createMessage({
+          id: "graph",
+          text: "No matching groups",
+          sessionMetadata: { graph_run_id: "graph-execution" },
+        }),
+        createMessage({
+          id: "fallback",
+          text: "No matching groups",
+          sessionMetadata: {
+            source: "workspace_chat_output",
+            workspace_run_id: "workspace-run",
+          },
+        }),
+      ]}
+    />,
+  );
+  expect(screen.getAllByTestId("workspace-message")).toHaveLength(1);
+});
+
+test("preserves workspace fallback answers after a new question", () => {
+  render(
+    <ConversationTimeline
+      messages={[
+        createMessage({
+          id: "graph",
+          text: "No matching groups",
+          sessionMetadata: { graph_run_id: "graph-execution" },
+        }),
+        createMessage({ id: "user", role: "user", text: "And the next week?" }),
+        createMessage({
+          id: "fallback",
+          text: "No matching groups",
+          sessionMetadata: {
+            source: "workspace_chat_output",
+            workspace_run_id: "workspace-run",
+          },
+        }),
+      ]}
+    />,
+  );
+  expect(screen.getAllByTestId("workspace-message")).toHaveLength(3);
+});
