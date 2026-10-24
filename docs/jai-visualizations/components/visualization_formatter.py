@@ -281,6 +281,11 @@ class JAIVisualizationFormatter(Component):
             lambda match: "" if match[1].count("|") >= 3 or match[1].count("█") >= 3 else match[0],
             prose,
         ).strip()
+        prose = re.sub(
+            r"(?im)^\s*(?:\*\*)?(?:line|bar|area|pie)\s+chart(?:\s*\(text\))?(?:\*\*)?\s*$",
+            "",
+            prose,
+        ).strip()
         message = self.answer if isinstance(self.answer, Message) else Message(text=answer)
         message.text = (
             prose
