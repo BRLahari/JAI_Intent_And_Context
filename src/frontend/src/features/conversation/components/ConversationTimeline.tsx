@@ -1,6 +1,9 @@
-import { requestsSql } from "../utils/conversationSql";
+
 import { cn } from "@/utils/utils";
+
 import type { ConversationMessage } from "../contracts/conversationTypes";
+import { requestsSql } from "../utils/conversationSql";
+import { deduplicateConversationMessages } from "../utils/deduplicateConversationMessages";
 import { isRenderableConversationMessage } from "../utils/normalizeConversationMessage";
 import { ConversationEmptyState } from "./ConversationEmptyState";
 import { ConversationMessage as ConversationMessageArticle } from "./ConversationMessage";
@@ -38,34 +41,19 @@ export function ConversationTimeline({
   className,
   theme,
 }: ConversationTimelineProps) {
-  const renderableMessages = messages
-    .filter(isRenderableConversationMessage)
-    .reduce<ConversationMessage[]>((items, message) => {
-      const previous = items.at(-1);
-      if (
-        previous?.role === "user" &&
-        message.role === "user" &&
-        previous.sessionId === message.sessionId &&
-        previous.senderName !== message.senderName &&
-        previous.text.trim().replace(/\s+/g, " ") ===
-          message.text.trim().replace(/\s+/g, " ") &&
-        previous.timestamp &&
-        message.timestamp &&
-        Math.abs(
-          Date.parse(previous.timestamp) - Date.parse(message.timestamp),
-        ) <= 10000
-      ) {
-        items[items.length - 1] = {
-          ...message,
-          files: message.files.length ? message.files : previous.files,
-        };
-      } else items.push(message);
-      return items;
-    }, []);
+  const renderableMessages = deduplicateConversationMessages(messages).filter(
+    isRenderableConversationMessage,
+  );
+
   let sqlRequested = false;
+
   const sqlRequests = new Map<string, boolean>();
+
   for (const message of messages) {
-    if (message.role === "user") sqlRequested = requestsSql(message);
+    if (message.role === "user") {
+      sqlRequested = requestsSql(message);
+    }
+
     sqlRequests.set(message.id, sqlRequested);
   }
 
@@ -103,7 +91,13 @@ export function ConversationTimeline({
   }
 
   return (
-    <div className={cn("h-full overflow-y-auto", theme?.className, className)}>
+    <div
+      className={cn(
+        "h-full overflow-y-auto",
+        theme?.className,
+        className,
+      )}
+    >
       <div
         className={cn(
           "flex w-full flex-col gap-6 px-6 py-8",
@@ -113,12 +107,12 @@ export function ConversationTimeline({
       >
         {renderableMessages.map((message) => (
           <ConversationMessageArticle
+            key={message.id}
             className={theme?.messageClassName}
             currentUserName={currentUserName}
-            key={message.id}
             message={message}
-            showSql={sqlRequests.get(message.id)}
             runAgentName={runAgentName}
+            showSql={sqlRequests.get(message.id)}
           />
         ))}
       </div>

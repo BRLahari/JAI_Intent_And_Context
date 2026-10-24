@@ -80,6 +80,7 @@ jest.mock("@/components/core/chatComponents/ContentBlockDisplay", () => ({
     );
   },
 }));
+
 jest.mock("@/components/common/genericIconComponent", () => ({
   ForwardedIconComponent: ({ name }: { name: string }) => (
     <span data-testid={`icon-${name}`} />
@@ -442,11 +443,19 @@ describe("ConversationTimeline", () => {
 
     expect(screen.getByText("Time · 2.5s")).toBeInTheDocument();
     expect(screen.getByText("37 tokens · Normal")).toBeInTheDocument();
+
     const usage = screen.getByLabelText("Response usage");
     const body = screen.getByTestId("workspace-message-body");
+
     expect(
       usage.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+
+    expect(
+      screen.queryByTestId("chat-message-token-usage"),
+    ).not.toBeInTheDocument();
+
+    expect(screen.queryByText("2.5s")).not.toBeInTheDocument();
   });
 
   it("filters tool debug and trace payloads from the main timeline", () => {
@@ -870,4 +879,192 @@ describe("ConversationTimeline legacy agent step filtering", () => {
 
     expect(screen.queryByTestId("workspace-message")).not.toBeInTheDocument();
   });
+});
+
+const visual = {
+  type: "data_visualization",
+  version: 1,
+  datasets: [
+    {
+      id: "d",
+      title: "SQL results",
+      columns: ["day", "count"],
+      rows: [
+        { day: "Monday", count: 6 },
+        { day: "Tuesday", count: 5 },
+      ],
+      truncated: false,
+    },
+  ],
+  charts: [
+    {
+      type: "bar",
+      title: "Orders by day",
+      dataset: "d",
+      x: "day",
+      series: [{ key: "count", label: "Orders" }],
+    },
+  ],
+  kpis: [],
+  insights: [],
+};
+const visualFence = "```jai-visualization\n" + JSON.stringify(visual) + "\n```";
+test("assistant presentation renders beside narrative and invalid payload remains text", () => {
+  render(
+    <ConversationTimeline
+      messages={[createMessage({ text: "Result summary\n" + visualFence })]}
+    />,
+  );
+  expect(screen.getByText("Result summary")).toBeInTheDocument();
+  expect(screen.getByText("Orders by day")).toBeInTheDocument();
+  expect(screen.getByText("Source data")).toBeInTheDocument();
+});
+test.each([{ role: "user" as const }, { streaming: true }])(
+  "does not interpret user or streaming payloads as charts: %p",
+  (overrides) => {
+    render(
+      <ConversationTimeline
+        messages={[createMessage({ text: visualFence, ...overrides })]}
+      />,
+    );
+    expect(screen.queryByText("Source data")).not.toBeInTheDocument();
+  },
+);
+test("renders chart-only content blocks", () => {
+  render(
+    <ConversationTimeline
+      messages={[createMessage({ text: "", contentBlocks: [visual] })]}
+    />,
+  );
+  expect(screen.getByText("Orders by day")).toBeInTheDocument();
+});
+test("malformed presentation remains readable", () => {
+  render(
+    <ConversationTimeline
+      messages={[createMessage({ text: "```jai-visualization\n{}\n```" })]}
+    />,
+  );
+  expect(screen.getByText(/\{\}/)).toBeInTheDocument();
+});
+
+test("renders one assistant reply for duplicate output nodes in the same execution", () => {
+  render(
+    <ConversationTimeline
+      messages={[
+        createMessage({
+          id: "agent-output",
+          runId: "execution-1",
+          text: "Count is 40",
+        }),
+        createMessage({
+          id: "chat-output",
+          runId: "execution-1",
+          text: "Count is 40",
+        }),
+      ]}
+    />,
+  );
+  expect(screen.getAllByTestId("workspace-message")).toHaveLength(1);
+});
+
+test("keeps identical answers in different user turns", () => {
+  render(
+    <ConversationTimeline
+      messages={[
+        createMessage({
+          id: "first",
+          runId: "workspace-run",
+          text: "Count is 40",
+        }),
+        createMessage({ id: "question", role: "user", text: "Check again" }),
+        createMessage({
+          id: "second",
+          runId: "workspace-run",
+          text: "Count is 40",
+        }),
+      ]}
+    />,
+  );
+  expect(screen.getAllByTestId("workspace-message")).toHaveLength(3);
+});
+
+test("same-id partial replays cannot duplicate or replace the completed answer", () => {
+  render(
+    <ConversationTimeline
+      messages={[
+        createMessage({ id: "reply", text: "Count", streaming: true }),
+        createMessage({ id: "reply", text: "Count is 40", streaming: false }),
+        createMessage({ id: "reply", text: "Count", streaming: true }),
+      ]}
+    />,
+  );
+  expect(screen.getAllByTestId("workspace-message")).toHaveLength(1);
+  expect(screen.getByText("Count is 40")).toBeInTheDocument();
+});
+
+test("keeps identical replies without a shared execution identity", () => {
+  render(
+    <ConversationTimeline
+      messages={[
+        createMessage({
+          id: "first",
+          runId: "execution-a",
+          text: "Count is 40",
+        }),
+        createMessage({
+          id: "second",
+          runId: "execution-b",
+          text: "Count is 40",
+        }),
+      ]}
+    />,
+  );
+  expect(screen.getAllByTestId("workspace-message")).toHaveLength(2);
+});
+
+test("reconciles a graph message with the workspace fallback copy in the same turn", () => {
+  render(
+    <ConversationTimeline
+      messages={[
+        createMessage({
+          id: "graph",
+          text: "No matching groups",
+          sessionMetadata: { graph_run_id: "graph-execution" },
+        }),
+        createMessage({
+          id: "fallback",
+          text: "No matching groups",
+          sessionMetadata: {
+            source: "workspace_chat_output",
+            workspace_run_id: "workspace-run",
+          },
+        }),
+      ]}
+    />,
+  );
+  expect(screen.getAllByTestId("workspace-message")).toHaveLength(1);
+});
+
+test("preserves workspace fallback answers after a new question", () => {
+  render(
+    <ConversationTimeline
+      messages={[
+        createMessage({
+          id: "graph",
+          text: "No matching groups",
+          sessionMetadata: { graph_run_id: "graph-execution" },
+        }),
+        createMessage({ id: "user", role: "user", text: "And the next week?" }),
+        createMessage({
+          id: "fallback",
+          text: "No matching groups",
+          sessionMetadata: {
+            source: "workspace_chat_output",
+            workspace_run_id: "workspace-run",
+          },
+        }),
+      ]}
+    />,
+  );
+  expect(screen.getAllByTestId("workspace-message")).toHaveLength(3);
 });

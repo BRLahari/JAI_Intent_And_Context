@@ -1,0 +1,88 @@
+{
+  "type": "data_visualization",
+  "version": 1,
+  "datasets": [
+    {
+      "id": "sql_results",
+      "title": "Show completed order counts per day for Chicago Flagship Showroom from 2026-10-05 through 2026-10-11. Include a line chart, the total computed in the same SQL query, and one suppor",
+      "columns": [
+        "business_date",
+        "completed_order_count",
+        "total_completed_orders"
+      ],
+      "rows": [
+        {
+          "business_date": "2026-10-05",
+          "completed_order_count": 6,
+          "total_completed_orders": "40"
+        },
+        {
+          "business_date": "2026-10-06",
+          "completed_order_count": 6,
+          "total_completed_orders": "40"
+        },
+        {
+          "business_date": "2026-10-07",
+          "completed_order_count": 6,
+          "total_completed_orders": "40"
+        },
+        {
+          "business_date": "2026-10-08",
+          "completed_order_count": 5,
+          "total_completed_orders": "40"
+        },
+        {
+          "business_date": "2026-10-09",
+          "completed_order_count": 6,
+          "total_completed_orders": "40"
+        },
+        {
+          "business_date": "2026-10-10",
+          "completed_order_count": 6,
+          "total_completed_orders": "40"
+        },
+        {
+          "business_date": "2026-10-11",
+          "completed_order_count": 5,
+          "total_completed_orders": "40"
+        }
+      ],
+      "truncated": false
+    },
+    {
+      "id": "summary",
+      "title": "SQL summary",
+      "columns": ["total_completed_orders"],
+      "rows": [
+        {
+          "total_completed_orders": "40"
+        }
+      ],
+      "truncated": false
+    }
+  ],
+  "charts": [
+    {
+      "type": "line",
+      "title": "completed order count by business date",
+      "dataset": "sql_results",
+      "x": "business_date",
+      "series": [
+        {
+          "key": "completed_order_count",
+          "label": "completed order count"
+        }
+      ]
+    }
+  ],
+  "kpis": [
+    {
+      "label": "total completed orders",
+      "dataset": "summary",
+      "row": 0,
+      "column": "total_completed_orders",
+      "tone": "neutral"
+    }
+  ],
+  "insights": []
+}

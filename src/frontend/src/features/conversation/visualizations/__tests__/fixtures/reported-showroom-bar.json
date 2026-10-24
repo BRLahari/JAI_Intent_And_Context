@@ -1,0 +1,94 @@
+{
+  "type": "data_visualization",
+  "version": 1,
+  "datasets": [
+    {
+      "id": "completed_by_showroom",
+      "title": "Completed orders by showroom (2026-10-05 to 2026-10-11)",
+      "columns": ["showroom_name", "completed_order_count"],
+      "rows": [
+        {
+          "showroom_name": "Brooklyn Flagship Showroom",
+          "completed_order_count": "57"
+        },
+        {
+          "showroom_name": "Manhattan Flagship Showroom",
+          "completed_order_count": "55"
+        },
+        {
+          "showroom_name": "San Francisco Flagship Showroom",
+          "completed_order_count": "54"
+        },
+        {
+          "showroom_name": "Philadelphia Flagship Showroom",
+          "completed_order_count": "52"
+        },
+        {
+          "showroom_name": "Evanston Flagship Showroom",
+          "completed_order_count": "51"
+        },
+        {
+          "showroom_name": "Queens Flagship Showroom",
+          "completed_order_count": "51"
+        },
+        {
+          "showroom_name": "Detroit Flagship Showroom",
+          "completed_order_count": "50"
+        },
+        {
+          "showroom_name": "Pittsburgh Flagship Showroom",
+          "completed_order_count": "49"
+        },
+        {
+          "showroom_name": "Oakland Flagship Showroom",
+          "completed_order_count": "48"
+        },
+        {
+          "showroom_name": "San Jose Flagship Showroom",
+          "completed_order_count": "48"
+        },
+        {
+          "showroom_name": "Boston Flagship Showroom",
+          "completed_order_count": "47"
+        },
+        {
+          "showroom_name": "Buffalo Flagship Showroom",
+          "completed_order_count": "47"
+        },
+        {
+          "showroom_name": "Cambridge Flagship Showroom",
+          "completed_order_count": "46"
+        },
+        {
+          "showroom_name": "Rochester Flagship Showroom",
+          "completed_order_count": "41"
+        },
+        {
+          "showroom_name": "Chicago Flagship Showroom",
+          "completed_order_count": "40"
+        }
+      ],
+      "truncated": false
+    }
+  ],
+  "charts": [
+    {
+      "type": "bar",
+      "title": "Completed orders by showroom (2026-10-05 to 2026-10-11)",
+      "dataset": "completed_by_showroom",
+      "x": "showroom_name",
+      "y": "completed_order_count"
+    }
+  ],
+  "kpis": [],
+  "insights": [
+    {
+      "text": "Brooklyn leads with 57 completed orders, while Chicago is lowest with 40, creating a 17-order gap.",
+      "tone": "neutral"
+    },
+    {
+      "text": "Most showrooms cluster in the 46\u201354 completed-orders range, with Chicago (40) and Rochester (41) as the clear low outliers.",
+      "tone": "neutral"
+    }
+  ]
+}

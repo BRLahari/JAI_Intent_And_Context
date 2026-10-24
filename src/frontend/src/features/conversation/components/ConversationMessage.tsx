@@ -1,15 +1,24 @@
+
 import { ChevronDown } from "lucide-react";
+
+import { ContentBlockDisplay } from "@/components/core/chatComponents/ContentBlockDisplay";
+import { SanitizedMarkdown } from "@/components/core/sanitizedMarkdown";
+import { cn } from "@/utils/utils";
+
+import type { ConversationMessage as ConversationMessageType } from "../contracts/conversationTypes";
 import {
   formatChatReply,
   getRecordedSql,
   getRecordedResultPreview,
   splitSqlReply,
 } from "../utils/conversationSql";
-import { SanitizedMarkdown } from "@/components/core/sanitizedMarkdown";
-import { cn } from "@/utils/utils";
-import type { ConversationMessage as ConversationMessageType } from "../contracts/conversationTypes";
 import { getConversationMessageBody } from "../utils/normalizeConversationMessage";
 import { resolveConversationDisplayName } from "../utils/resolveConversationDisplayName";
+import { ConversationVisualizations } from "../visualizations/ConversationVisualizations";
+import {
+  extractDataPresentations,
+  parseDataPresentation,
+} from "../visualizations/presentation";
 import { ConversationFileList } from "./ConversationFileList";
 import { ConversationMessageActions } from "./ConversationMessageActions";
 import { ConversationMessageHeader } from "./ConversationMessageHeader";
@@ -52,12 +61,44 @@ export function ConversationMessage({
   className,
   showSql = false,
 }: ConversationMessageProps) {
-  const body = getConversationMessageBody(message);
+  const originalBody = getConversationMessageBody(message);
+
+  const extracted = originalBody.map((text) =>
+    message.role === "assistant" && !message.streaming
+      ? extractDataPresentations(text)
+      : { text, presentations: [] },
+  );
+
+  const body = extracted.map((part) => part.text).filter(Boolean);
+
+  const presentations =
+    message.role === "assistant" && !message.streaming
+      ? [
+          ...extracted.flatMap((part) => part.presentations),
+          ...message.contentBlocks
+            .map(parseDataPresentation)
+            .filter(
+              (value): value is NonNullable<typeof value> => !!value,
+            ),
+        ]
+          .filter(
+            (value, index, values) =>
+              values.findIndex(
+                (other) =>
+                  JSON.stringify(other) === JSON.stringify(value),
+              ) === index,
+          )
+          .slice(0, 2)
+      : [];
+
   const resultPreview =
     message.role === "assistant" &&
-    !body.some((text) => /\|[^\n]+\|\s*\n\s*\|[ :|-]+\|/.test(text))
+    !body.some((text) =>
+      /\|[^\n]+\|\s*\n\s*\|[ :|-]+\|/.test(text),
+    )
       ? getRecordedResultPreview(message)
       : undefined;
+
   const displayName = resolveConversationDisplayName({
     message,
     currentUserName,
@@ -73,7 +114,8 @@ export function ConversationMessage({
     <article
       className={cn(
         "group relative flex items-start gap-3 py-4",
-        message.role === "user" && "ml-auto w-fit max-w-[85%] flex-row-reverse",
+        message.role === "user" &&
+          "ml-auto w-fit max-w-[85%] flex-row-reverse",
         className,
       )}
       data-testid="workspace-message"
@@ -88,6 +130,7 @@ export function ConversationMessage({
       >
         {getAvatarInitials(message, displayName)}
       </div>
+
       <div
         className={cn(
           "min-w-0 flex-1",
@@ -97,7 +140,9 @@ export function ConversationMessage({
         <div
           className={cn(
             "flex items-start gap-3",
-            message.role === "user" ? "justify-end" : "w-full justify-between",
+            message.role === "user"
+              ? "justify-end"
+              : "w-full justify-between",
           )}
         >
           <ConversationMessageHeader
@@ -106,6 +151,7 @@ export function ConversationMessage({
             runAgentName={runAgentName}
           />
         </div>
+
         <div
           className={cn(
             "absolute right-0 top-0 z-10",
@@ -116,6 +162,7 @@ export function ConversationMessage({
         >
           <ConversationMessageActions message={message} />
         </div>
+
         <div
           className={cn(
             "mt-2 w-fit max-w-full rounded-xl border px-4 py-3",
@@ -136,11 +183,13 @@ export function ConversationMessage({
                   message.role === "assistant"
                     ? splitSqlReply(text)
                     : { prose: text, sql: [] };
+
                 const sql = replySql.length
                   ? replySql
                   : index === 0
                     ? getRecordedSql(message)
                     : [];
+
                 return (
                   <div key={`${message.id}-body-${index}`}>
                     {prose && (
@@ -155,6 +204,7 @@ export function ConversationMessage({
                         isEmpty={false}
                       />
                     )}
+
                     {showSql && sql.length > 0 && (
                       <details className="not-prose mt-3 rounded-xl border border-border bg-muted/20">
                         <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-medium [&::-webkit-details-marker]:hidden">
@@ -164,6 +214,7 @@ export function ConversationMessage({
                             className="h-4 w-4 shrink-0 text-muted-foreground"
                           />
                         </summary>
+
                         <pre className="m-0 overflow-x-auto border-t border-border p-4 text-xs leading-6">
                           <code aria-label="Read-only SQL query">
                             {sql.join("\n\n")}
@@ -186,12 +237,16 @@ export function ConversationMessage({
                 Waiting for response…
               </p>
             ) : null}
+
             {resultPreview && (
               <div className="not-prose mt-4">
                 <p className="mb-2 text-xs font-medium text-muted-foreground">
                   Recorded results
-                  {resultPreview.truncated ? " · Truncated tool preview" : ""}
+                  {resultPreview.truncated
+                    ? " · Truncated tool preview"
+                    : ""}
                 </p>
+
                 <div className="max-w-full overflow-x-auto rounded-lg border border-border">
                   <table className="w-full whitespace-nowrap text-left text-xs">
                     <thead className="bg-muted/50">
@@ -206,6 +261,7 @@ export function ConversationMessage({
                         ))}
                       </tr>
                     </thead>
+
                     <tbody>
                       {resultPreview.rows.map((row, index) => (
                         <tr
@@ -213,7 +269,10 @@ export function ConversationMessage({
                           className="border-b border-border/40 last:border-0"
                         >
                           {row.map((cell, column) => (
-                            <td key={column} className="px-3 py-2 tabular-nums">
+                            <td
+                              key={column}
+                              className="px-3 py-2 tabular-nums"
+                            >
                               {cell}
                             </td>
                           ))}
@@ -224,8 +283,16 @@ export function ConversationMessage({
                 </div>
               </div>
             )}
+
+            {presentations.map((presentation, index) => (
+              <ConversationVisualizations
+                key={index}
+                presentation={presentation}
+              />
+            ))}
           </section>
         </div>
+
         <ConversationFileList
           className="mt-3 flex flex-wrap gap-2"
           files={message.files}
