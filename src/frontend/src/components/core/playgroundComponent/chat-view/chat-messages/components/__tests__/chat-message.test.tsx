@@ -247,3 +247,37 @@ describe("ThinkingMessage Component", () => {
     expect(screen.getByText(/0.0s/)).toBeInTheDocument();
   });
 });
+
+test.each([false, true])(
+  "Playground only renders assistant chart contracts (user=%s)",
+  (isSend) => {
+    const payload = require("@/features/conversation/visualizations/__tests__/fixtures/completed-orders.json");
+    const { container } = render(
+      <ChatMessage
+        chat={{
+          id: "visual-test",
+          message:
+            "Result\n```jai-visualization\n" +
+            JSON.stringify(payload) +
+            "\n```",
+          isSend,
+          sender_name: isSend ? "User" : "AI",
+          timestamp: "2026-10-24T12:00:00Z",
+          session: "test",
+          files: [],
+          properties: {},
+          content_blocks: [],
+          category: "message",
+        }}
+        lastMessage={false}
+        updateChat={jest.fn()}
+        playgroundPage
+      />,
+    );
+    expect(container.querySelectorAll("circle")).toHaveLength(isSend ? 0 : 7);
+    if (!isSend) {
+      expect(screen.getByText("40", { selector: "p" })).toBeInTheDocument();
+      expect(screen.getByText("Source data")).toBeInTheDocument();
+    }
+  },
+);

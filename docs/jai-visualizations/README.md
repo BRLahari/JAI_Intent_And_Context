@@ -1,6 +1,6 @@
 # JAI response visualizations
 
-The shared workspace conversation renders data-only `jai-visualization` fences and `data_visualization` content blocks as SVG bar, line and stacked charts, summary cards and semantic insight callouts. No chart API, plotting service, additional model or dependency is required. Hover/focus inspects exact values; Source data exposes all supplied rows and partial-result warnings. NULL is not converted to zero. Invalid payloads remain readable text.
+The shared workspace conversation and Playground assistant messages render data-only `jai-visualization` fences and `data_visualization` content blocks as SVG bar, line and stacked charts, summary cards and semantic insight callouts. No chart API, plotting service, additional model or dependency is required. Hover/focus inspects exact values; Source data exposes all supplied rows and partial-result warnings. NULL is not converted to zero. Invalid payloads remain readable text.
 
 The contract and size/reference limits live in `src/frontend/src/features/conversation/visualizations/presentation.ts`. Single-series `y` is normalized to `series`; KPI `title` aliases `label`, and omitted KPI tone defaults to neutral. Summary cards require a separate one-row dataset. The renderer validates shape and references; it cannot prove that a model copied database facts correctly. Markdown copy/export retains the JSON contract rather than exporting a chart image.
 
@@ -30,3 +30,5 @@ Test the destination workspace with a daily completed-order count chart and a sh
 ## Updating another computer
 
 Pull `main-stage`, install the repository's locked dependencies, build the frontend with the project's normal build process, and restart the JAI application serving that build. A Vite development setup picks up source changes after restarting the dev server. Configure the saved-flow instructions above separately. Do not overwrite that computer's `.env` or database with another machine's files.
+
+Playground renders completed assistant visualization payloads through the same validator and chart components. During streaming, source text remains visible until completion; malformed contracts remain readable. Editing and copying retain the original response. User and audio messages retain their existing rendering.

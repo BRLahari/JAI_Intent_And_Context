@@ -1,3 +1,4 @@
+import { AssistantVisualizedMessage } from "@/features/conversation/visualizations/AssistantVisualizedMessage";
 import { memo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import LangflowLogo from "@/assets/LangflowLogo.svg?react";
@@ -188,7 +189,11 @@ export const BotMessage = memo(
                   (isBuilding && lastMessage)) && (
                   <ContentBlockDisplay
                     playgroundPage={playgroundPage}
-                    contentBlocks={chat.content_blocks || []}
+                    contentBlocks={(chat.content_blocks || []).filter(
+                      (block) =>
+                        (block as unknown as { type?: string }).type !==
+                        "data_visualization",
+                    )}
                     isLoading={getContentBlockLoadingState(
                       chat,
                       isBuilding,
@@ -229,13 +234,21 @@ export const BotMessage = memo(
                                 />
                               ) : (
                                 <>
-                                  <CustomMarkdownField
-                                    isAudioMessage={isAudioMessage}
-                                    chat={chat}
-                                    isEmpty={isEmpty && !isStreaming}
-                                    chatMessage={decodedMessage}
-                                    editedFlag={editedFlag}
-                                  />
+                                  <AssistantVisualizedMessage
+                                    text={decodedMessage}
+                                    contentBlocks={chat.content_blocks}
+                                    streaming={isStreaming || isAudioMessage}
+                                  >
+                                    {(text) => (
+                                      <CustomMarkdownField
+                                        isAudioMessage={isAudioMessage}
+                                        chat={chat}
+                                        isEmpty={isEmpty && !isStreaming}
+                                        chatMessage={text}
+                                        editedFlag={editedFlag}
+                                      />
+                                    )}
+                                  </AssistantVisualizedMessage>
                                 </>
                               )}
                             </div>
