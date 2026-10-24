@@ -32,3 +32,11 @@ Test the destination workspace with a daily completed-order count chart and a sh
 Pull `main-stage`, install the repository's locked dependencies, build the frontend with the project's normal build process, and restart the JAI application serving that build. A Vite development setup picks up source changes after restarting the dev server. Configure the saved-flow instructions above separately. Do not overwrite that computer's `.env` or database with another machine's files.
 
 Playground renders completed assistant visualization payloads through the same validator and chart components. During streaming, source text remains visible until completion; malformed contracts remain readable. Editing and copying retain the original response. User and audio messages retain their existing rendering.
+
+## Workflow-side deterministic formatter
+
+`components/visualization_formatter.py` defines a custom **JAI Visualization Formatter** component. It uses no LLM, database or network calls. Wire the existing final editor to Final Answer, the existing SQL Agent response to SQL Evidence, and the original Chat Input to Business Question. Connect Visual Answer to Chat Output in place of the editor-to-output edge. Preserve the existing upstream analysis and child-flow wiring.
+
+The component extracts successful SQL JSON evidence, preserves rows/decimals/NULL/truncation, selects one numeric series, and emits a validated presentation fence. SQL total columns can produce a separate one-row summary card. It preserves prose and omits charts when evidence is incompatible. It does not independently verify that a model copied SQL evidence correctly. Ask the SQL agent to preserve actual result JSON and compute requested grouped totals in the same SQL; ask the final editor to omit ASCII charts because this component supplies chart data.
+
+Installed and tested on the live parent `Master-WF-Exp-Mahi`, node `JAIVisualizationFormatter-Viz01`. Verification session: `visualization-formatter-verify-20261024`; run `fe9943f7-7159-4a82-bcf5-b60d66f09c51`. The completed live run produced daily counts 6,6,6,5,6,6,5 and total 40 with one SQL call and zero child calls. Frontend deployment is still required to turn the payload into visible interactive charts; adding this node does not deploy frontend assets. Direct browser inspection was blocked by saved permissions.

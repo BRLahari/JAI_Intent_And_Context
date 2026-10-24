@@ -197,3 +197,14 @@ test.each(["missing_column", "day"])(
     expect(parseDataPresentation(payload)).toBeUndefined();
   },
 );
+
+test("renders the actual live deterministic formatter output", () => {
+  const payload = require("./fixtures/live-formatter.json");
+  const presentation = parseDataPresentation(payload)!;
+  expect(presentation).toBeDefined();
+  const { container } = render(
+    <ConversationVisualizations presentation={presentation} />,
+  );
+  expect(container.querySelectorAll("circle")).toHaveLength(7);
+  expect(screen.getByText("40", { selector: "p" })).toBeInTheDocument();
+});
