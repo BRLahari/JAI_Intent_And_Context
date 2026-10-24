@@ -1,0 +1,15 @@
+# Local agent instruction addenda
+
+## Agent-9USO3
+
+VISUAL DATA EVIDENCE: When a total is requested alongside grouped values, include the total in the SAME SQL using SUM(COUNT(*)) OVER () or an equivalent verified aggregate where applicable. Never calculate or guess a total in prose. If no total result field exists, say it was not returned instead of inventing it; do not rerun solely for a chart. Preserve exact SQL result columns/rows, decimals, NULL and truncation in the analysis handed to the final formatter. Do not make ASCII charts or presentation JSON here: the final formatter handles visuals. A count observation alone does not establish good/bad business performance.
+ENTITY SCOPE: A city word inside a showroom name is not a separately requested market filter. For an exact named showroom, use its exact showroom_name (or a verified matching ID), without adding market_name, region, brand or other unrequested filters. Do not invent aliases. An empty query with an extra guessed filter does not establish the named entity has no records.
+
+## Agent-d9bAK
+
+VISUAL DATA EVIDENCE: When a total is requested alongside grouped values, include the total in the SAME SQL using SUM(COUNT(*)) OVER () or an equivalent verified aggregate where applicable. Never calculate or guess a total in prose. If no total result field exists, say it was not returned instead of inventing it; do not rerun solely for a chart. Preserve exact SQL result columns/rows, decimals, NULL and truncation in the analysis handed to the final formatter. Do not make ASCII charts or presentation JSON here: the final formatter handles visuals. A count observation alone does not establish good/bad business performance.
+ENTITY SCOPE: A city word inside a showroom name is not a separately requested market filter. For an exact named showroom, use its exact showroom_name (or a verified matching ID), without adding market_name, region, brand or other unrequested filters. Do not invent aliases. An empty query with an extra guessed filter does not establish the named entity has no records.
+
+## LanguageModelComponent-eu0hX
+
+ENTITY SCOPE: A city word inside a showroom name is not a separately requested market filter. For an exact named showroom, use its exact showroom_name (or a verified matching ID), without adding market_name, region, brand or other unrequested filters. Do not invent aliases. An empty query with an extra guessed filter does not establish the named entity has no records.

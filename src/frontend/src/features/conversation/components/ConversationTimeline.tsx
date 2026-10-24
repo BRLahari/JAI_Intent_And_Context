@@ -1,3 +1,4 @@
+import { deduplicateConversationMessages } from "../utils/deduplicateConversationMessages";
 import { cn } from "@/utils/utils";
 import type { ConversationMessage } from "../contracts/conversationTypes";
 import { isRenderableConversationMessage } from "../utils/normalizeConversationMessage";
@@ -37,7 +38,9 @@ export function ConversationTimeline({
   className,
   theme,
 }: ConversationTimelineProps) {
-  const renderableMessages = messages.filter(isRenderableConversationMessage);
+  const renderableMessages = deduplicateConversationMessages(messages).filter(
+    isRenderableConversationMessage,
+  );
 
   if (isLoading) {
     return <ConversationEmptyState state="loading" />;

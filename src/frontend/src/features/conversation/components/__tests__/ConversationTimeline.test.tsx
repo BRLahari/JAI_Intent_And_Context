@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import type { ConversationMessage } from "../../contracts/conversationTypes";
 import { ConversationTimeline } from "../ConversationTimeline";
 
@@ -342,7 +348,9 @@ describe("ConversationTimeline", () => {
       />,
     );
 
-    expect(screen.queryByTestId("chat-message-token-usage")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("chat-message-token-usage"),
+    ).not.toBeInTheDocument();
     expect(screen.queryByText("2.5s")).not.toBeInTheDocument();
   });
 
@@ -408,7 +416,9 @@ describe("ConversationTimeline", () => {
     const messages = screen.getAllByTestId("workspace-message");
     expect(messages[0]).toHaveClass("group", "relative");
 
-    const actionWrappers = screen.getAllByTestId("conversation-message-actions");
+    const actionWrappers = screen.getAllByTestId(
+      "conversation-message-actions",
+    );
     expect(actionWrappers[0]).not.toHaveClass("invisible");
     expect(actionWrappers[0]).toHaveClass(
       "opacity-0",
@@ -440,7 +450,9 @@ describe("ConversationTimeline", () => {
             contentBlocks: [
               {
                 title: "Agent Steps",
-                contents: [{ type: "text", text: "File 'secret.md' contents:" }],
+                contents: [
+                  { type: "text", text: "File 'secret.md' contents:" },
+                ],
               },
             ],
           }),
@@ -548,7 +560,9 @@ describe("ConversationTimeline", () => {
             contentBlocks: [
               {
                 title: "Agent Steps",
-                contents: [{ type: "text", text: "File 'uploaded.md' contents:" }],
+                contents: [
+                  { type: "text", text: "File 'uploaded.md' contents:" },
+                ],
               },
             ],
           }),
@@ -632,8 +646,12 @@ describe("ConversationTimeline", () => {
 
     const messages = screen.getAllByTestId("workspace-message");
 
-    expect(within(messages[0]).getByText("workspace-run-6954.md")).toBeInTheDocument();
-    expect(within(messages[1]).queryByText("workspace-run-6954.md")).not.toBeInTheDocument();
+    expect(
+      within(messages[0]).getByText("workspace-run-6954.md"),
+    ).toBeInTheDocument();
+    expect(
+      within(messages[1]).queryByText("workspace-run-6954.md"),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByText("File 'workspace-run-6954.md' contents:"),
     ).not.toBeInTheDocument();
@@ -708,7 +726,12 @@ describe("ConversationTimeline legacy agent step filtering", () => {
           createMessage({
             id: "legacy-empty-agent-steps",
             text: "   ",
-            contentBlocks: [{ title: "Agent Steps", contents: [{ type: "status", text: "thinking" }] }],
+            contentBlocks: [
+              {
+                title: "Agent Steps",
+                contents: [{ type: "status", text: "thinking" }],
+              },
+            ],
           }),
         ]}
       />,
@@ -718,20 +741,173 @@ describe("ConversationTimeline legacy agent step filtering", () => {
   });
 
   it("renders assistant messages with persisted text", () => {
-    render(<ConversationTimeline messages={[createMessage({ text: "ORCHID-731" })]} />);
+    render(
+      <ConversationTimeline
+        messages={[createMessage({ text: "ORCHID-731" })]}
+      />,
+    );
 
     expect(screen.getByText("ORCHID-731")).toBeInTheDocument();
   });
 
   it("renders empty assistant error messages", () => {
-    render(<ConversationTimeline messages={[createMessage({ text: "", error: true })]} />);
+    render(
+      <ConversationTimeline
+        messages={[createMessage({ text: "", error: true })]}
+      />,
+    );
 
     expect(screen.getByTestId("workspace-message")).toBeInTheDocument();
   });
 
   it("keeps empty user message behavior unchanged", () => {
-    render(<ConversationTimeline messages={[createMessage({ role: "user", text: "" })]} />);
+    render(
+      <ConversationTimeline
+        messages={[createMessage({ role: "user", text: "" })]}
+      />,
+    );
 
     expect(screen.queryByTestId("workspace-message")).not.toBeInTheDocument();
   });
+});
+
+const visual = {
+  type: "data_visualization",
+  version: 1,
+  datasets: [
+    {
+      id: "d",
+      title: "SQL results",
+      columns: ["day", "count"],
+      rows: [
+        { day: "Monday", count: 6 },
+        { day: "Tuesday", count: 5 },
+      ],
+      truncated: false,
+    },
+  ],
+  charts: [
+    {
+      type: "bar",
+      title: "Orders by day",
+      dataset: "d",
+      x: "day",
+      series: [{ key: "count", label: "Orders" }],
+    },
+  ],
+  kpis: [],
+  insights: [],
+};
+const visualFence = "```jai-visualization\n" + JSON.stringify(visual) + "\n```";
+test("assistant presentation renders beside narrative and invalid payload remains text", () => {
+  render(
+    <ConversationTimeline
+      messages={[createMessage({ text: "Result summary\n" + visualFence })]}
+    />,
+  );
+  expect(screen.getByText("Result summary")).toBeInTheDocument();
+  expect(screen.getByText("Orders by day")).toBeInTheDocument();
+  expect(screen.getByText("Source data")).toBeInTheDocument();
+});
+test.each([{ role: "user" as const }, { streaming: true }])(
+  "does not interpret user or streaming payloads as charts: %p",
+  (overrides) => {
+    render(
+      <ConversationTimeline
+        messages={[createMessage({ text: visualFence, ...overrides })]}
+      />,
+    );
+    expect(screen.queryByText("Source data")).not.toBeInTheDocument();
+  },
+);
+test("renders chart-only content blocks", () => {
+  render(
+    <ConversationTimeline
+      messages={[createMessage({ text: "", contentBlocks: [visual] })]}
+    />,
+  );
+  expect(screen.getByText("Orders by day")).toBeInTheDocument();
+});
+test("malformed presentation remains readable", () => {
+  render(
+    <ConversationTimeline
+      messages={[createMessage({ text: "```jai-visualization\n{}\n```" })]}
+    />,
+  );
+  expect(screen.getByText(/\{\}/)).toBeInTheDocument();
+});
+
+test("renders one assistant reply for duplicate output nodes in the same execution", () => {
+  render(
+    <ConversationTimeline
+      messages={[
+        createMessage({
+          id: "agent-output",
+          runId: "execution-1",
+          text: "Count is 40",
+        }),
+        createMessage({
+          id: "chat-output",
+          runId: "execution-1",
+          text: "Count is 40",
+        }),
+      ]}
+    />,
+  );
+  expect(screen.getAllByTestId("workspace-message")).toHaveLength(1);
+});
+
+test("keeps identical answers in different user turns", () => {
+  render(
+    <ConversationTimeline
+      messages={[
+        createMessage({
+          id: "first",
+          runId: "workspace-run",
+          text: "Count is 40",
+        }),
+        createMessage({ id: "question", role: "user", text: "Check again" }),
+        createMessage({
+          id: "second",
+          runId: "workspace-run",
+          text: "Count is 40",
+        }),
+      ]}
+    />,
+  );
+  expect(screen.getAllByTestId("workspace-message")).toHaveLength(3);
+});
+
+test("same-id partial replays cannot duplicate or replace the completed answer", () => {
+  render(
+    <ConversationTimeline
+      messages={[
+        createMessage({ id: "reply", text: "Count", streaming: true }),
+        createMessage({ id: "reply", text: "Count is 40", streaming: false }),
+        createMessage({ id: "reply", text: "Count", streaming: true }),
+      ]}
+    />,
+  );
+  expect(screen.getAllByTestId("workspace-message")).toHaveLength(1);
+  expect(screen.getByText("Count is 40")).toBeInTheDocument();
+});
+
+test("keeps identical replies without a shared execution identity", () => {
+  render(
+    <ConversationTimeline
+      messages={[
+        createMessage({
+          id: "first",
+          runId: "execution-a",
+          text: "Count is 40",
+        }),
+        createMessage({
+          id: "second",
+          runId: "execution-b",
+          text: "Count is 40",
+        }),
+      ]}
+    />,
+  );
+  expect(screen.getAllByTestId("workspace-message")).toHaveLength(2);
 });

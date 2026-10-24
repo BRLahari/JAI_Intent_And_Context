@@ -1,3 +1,8 @@
+import { ConversationVisualizations } from "../visualizations/ConversationVisualizations";
+import {
+  extractDataPresentations,
+  parseDataPresentation,
+} from "../visualizations/presentation";
 import { ContentBlockDisplay } from "@/components/core/chatComponents/ContentBlockDisplay";
 import { SanitizedMarkdown } from "@/components/core/sanitizedMarkdown";
 import type { ContentBlock } from "@/types/chat";
@@ -92,7 +97,30 @@ export function ConversationMessage({
   runAgentName,
   className,
 }: ConversationMessageProps) {
-  const body = getConversationMessageBody(message);
+  const originalBody = getConversationMessageBody(message);
+  const extracted = originalBody.map((text) =>
+    message.role === "assistant" && !message.streaming
+      ? extractDataPresentations(text)
+      : { text, presentations: [] },
+  );
+  const body = extracted.map((part) => part.text).filter(Boolean);
+  const presentations =
+    message.role === "assistant" && !message.streaming
+      ? [
+          ...extracted.flatMap((part) => part.presentations),
+          ...message.contentBlocks
+            .map(parseDataPresentation)
+            .filter((value): value is NonNullable<typeof value> => !!value),
+        ]
+          .filter(
+            (value, index, values) =>
+              values.findIndex(
+                (other) => JSON.stringify(other) === JSON.stringify(value),
+              ) === index,
+          )
+          .slice(0, 2)
+      : [];
+
   const displayName = resolveConversationDisplayName({
     message,
     currentUserName,
@@ -172,6 +200,12 @@ export function ConversationMessage({
                 Waiting for response…
               </p>
             ) : null}
+            {presentations.map((presentation, index) => (
+              <ConversationVisualizations
+                key={index}
+                presentation={presentation}
+              />
+            ))}
           </section>
         </div>
         <ConversationFileList

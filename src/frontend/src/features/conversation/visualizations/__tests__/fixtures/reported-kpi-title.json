@@ -1,0 +1,82 @@
+{
+  "type": "data_visualization",
+  "version": 1,
+  "datasets": [
+    {
+      "id": "results",
+      "title": "Executed SQL results \u00b7 Completed orders per day (Chicago Flagship Showroom) \u00b7 2026-10-05 to 2026-10-11",
+      "columns": ["business_date", "completed_order_count"],
+      "rows": [
+        {
+          "business_date": "2026-10-05",
+          "completed_order_count": "6"
+        },
+        {
+          "business_date": "2026-10-06",
+          "completed_order_count": "6"
+        },
+        {
+          "business_date": "2026-10-07",
+          "completed_order_count": "6"
+        },
+        {
+          "business_date": "2026-10-08",
+          "completed_order_count": "5"
+        },
+        {
+          "business_date": "2026-10-09",
+          "completed_order_count": "6"
+        },
+        {
+          "business_date": "2026-10-10",
+          "completed_order_count": "6"
+        },
+        {
+          "business_date": "2026-10-11",
+          "completed_order_count": "5"
+        }
+      ],
+      "truncated": false
+    },
+    {
+      "id": "summary",
+      "title": "Total completed orders \u00b7 full period",
+      "columns": ["total_completed_orders_in_period"],
+      "rows": [
+        {
+          "total_completed_orders_in_period": "40"
+        }
+      ],
+      "truncated": false
+    }
+  ],
+  "charts": [
+    {
+      "type": "line",
+      "title": "Completed orders per day \u00b7 Chicago Flagship Showroom",
+      "dataset": "results",
+      "x": "business_date",
+      "series": [
+        {
+          "key": "completed_order_count",
+          "label": "completed_order_count"
+        }
+      ]
+    }
+  ],
+  "kpis": [
+    {
+      "id": "kpi_total_completed_orders",
+      "title": "Total completed orders (2026-10-05 to 2026-10-11)",
+      "dataset": "summary",
+      "row": 0,
+      "column": "total_completed_orders_in_period"
+    }
+  ],
+  "insights": [
+    {
+      "text": "Completed orders were very stable: 6 orders on 5 of the 7 days, with dips to 5 on 2026-10-08 and 2026-10-11.",
+      "tone": "neutral"
+    }
+  ]
+}

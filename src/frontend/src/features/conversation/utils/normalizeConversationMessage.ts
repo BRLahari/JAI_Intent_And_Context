@@ -1,3 +1,4 @@
+import { parseDataPresentation } from "../visualizations/presentation";
 import type {
   ConversationContentBlock,
   ConversationMessage,
@@ -234,9 +235,13 @@ const hasNonConversationContentBlockMarker = (
   contentBlocks.some((block) => {
     const record = readRecord(block);
     const blockType =
-      typeof record?.type === "string" ? normalizeControlValue(record.type) : "";
+      typeof record?.type === "string"
+        ? normalizeControlValue(record.type)
+        : "";
     const blockTitle =
-      typeof record?.title === "string" ? normalizeControlValue(record.title) : "";
+      typeof record?.title === "string"
+        ? normalizeControlValue(record.title)
+        : "";
 
     if (
       NON_CONVERSATION_BLOCK_MARKERS.has(blockType) ||
@@ -277,7 +282,9 @@ export function getConversationMessageBody(
     return [text];
   }
 
-  return message.contentBlocks.flatMap(getConversationBlockText);
+  return message.contentBlocks.flatMap((block) =>
+    getConversationBlockText(block as Record<string, unknown>),
+  );
 }
 
 export function isRenderableConversationMessage(
@@ -318,6 +325,12 @@ export function isRenderableConversationMessage(
   if ((message.files?.length ?? 0) > 0) {
     return true;
   }
+
+  if (
+    message.role === "assistant" &&
+    message.contentBlocks.some((block) => !!parseDataPresentation(block))
+  )
+    return true;
 
   const hasToolUseBlock = hasRenderableToolUseBlock(message.contentBlocks);
 

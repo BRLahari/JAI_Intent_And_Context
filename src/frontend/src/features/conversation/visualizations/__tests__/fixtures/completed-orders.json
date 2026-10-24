@@ -1,0 +1,94 @@
+{
+  "type": "data_visualization",
+  "version": 1,
+  "datasets": [
+    {
+      "id": "results",
+      "title": "Executed SQL results \u00b7 Chicago Flagship Showroom \u00b7 2026-10-05 to 2026-10-11 \u00b7 completed orders/day",
+      "columns": [
+        "business_date",
+        "completed_order_count",
+        "total_completed_order_count"
+      ],
+      "rows": [
+        {
+          "business_date": "2026-10-05",
+          "completed_order_count": "6",
+          "total_completed_order_count": "40"
+        },
+        {
+          "business_date": "2026-10-06",
+          "completed_order_count": "6",
+          "total_completed_order_count": "40"
+        },
+        {
+          "business_date": "2026-10-07",
+          "completed_order_count": "6",
+          "total_completed_order_count": "40"
+        },
+        {
+          "business_date": "2026-10-08",
+          "completed_order_count": "5",
+          "total_completed_order_count": "40"
+        },
+        {
+          "business_date": "2026-10-09",
+          "completed_order_count": "6",
+          "total_completed_order_count": "40"
+        },
+        {
+          "business_date": "2026-10-10",
+          "completed_order_count": "6",
+          "total_completed_order_count": "40"
+        },
+        {
+          "business_date": "2026-10-11",
+          "completed_order_count": "5",
+          "total_completed_order_count": "40"
+        }
+      ],
+      "truncated": false
+    },
+    {
+      "id": "summary",
+      "title": "Completed orders total \u00b7 requested date range",
+      "columns": ["total_completed_order_count"],
+      "rows": [
+        {
+          "total_completed_order_count": "40"
+        }
+      ],
+      "truncated": false
+    }
+  ],
+  "charts": [
+    {
+      "type": "line",
+      "title": "Daily completed order counts",
+      "dataset": "results",
+      "x": "business_date",
+      "series": [
+        {
+          "key": "completed_order_count",
+          "label": "completed_order_count"
+        }
+      ],
+      "unit": "completed orders"
+    }
+  ],
+  "kpis": [
+    {
+      "label": "Total completed orders (2026-10-05 to 2026-10-11)",
+      "dataset": "summary",
+      "row": 0,
+      "column": "total_completed_order_count",
+      "tone": "neutral"
+    }
+  ],
+  "insights": [
+    {
+      "text": "Daily completed order count is mostly stable at 6/day, with dips to 5/day on 2026-10-08 and 2026-10-11.",
+      "tone": "neutral"
+    }
+  ]
+}

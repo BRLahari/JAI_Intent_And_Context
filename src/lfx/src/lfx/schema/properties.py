@@ -1,6 +1,6 @@
 """Properties and Source schema classes copied from langflow for lfx package."""
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_serializer, field_validator
 
@@ -20,6 +20,12 @@ class Usage(BaseModel):
     input_tokens: int | None = None
     output_tokens: int | None = None
     total_tokens: int | None = None
+
+    @field_validator("input_tokens", "output_tokens", "total_tokens", mode="before")
+    @classmethod
+    def normalize_redacted_count(cls, value: Any) -> Any:
+        """Historical workspace messages may redact count keys as credentials."""
+        return None if value == "[REDACTED]" else value
 
 
 class Properties(BaseModel):
