@@ -99,6 +99,17 @@ WORKDIR /app
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-editable --extra postgresql --no-group dev
 
+# Install the semantic stack into the same runtime virtual environment.
+# Keep every existing locked package at its installed version; fail rather than
+# silently upgrade shared Langflow dependencies.
+COPY ./docker/semantic/requirements.txt /tmp/jai-semantic-requirements.txt
+COPY ./docker/semantic/check_imports.py /tmp/jai-semantic-check.py
+RUN --mount=type=cache,target=/root/.cache/uv \
+    /app/.venv/bin/python -c 'from importlib.metadata import distributions; print("\n".join(sorted({d.metadata["Name"]+"=="+d.version for d in distributions()})))' > /tmp/jai-existing-constraints.txt \
+    && uv pip install --python /app/.venv/bin/python --constraint /tmp/jai-existing-constraints.txt -r /tmp/jai-semantic-requirements.txt \
+    && uv pip check --python /app/.venv/bin/python \
+    && /app/.venv/bin/python /tmp/jai-semantic-check.py
+
 ################################
 # RUNTIME
 # Setup user, utilities and copy the virtual environment only

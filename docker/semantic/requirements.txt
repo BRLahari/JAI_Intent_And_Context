@@ -1,0 +1,10 @@
+# Existing runtime versions are preserved by the Dockerfile constraints.
+# New packages are pinned where release compatibility has been reviewed.
+pydantic>=2.13,<3
+sqlglot>=26,<31
+great-expectations[postgresql]==1.25.0
+neo4j>=5.26,<7
+PyYAML>=6,<7
+psycopg[binary]>=3.2,<4
+httpx>=0.28,<1
+# pytest belongs to the existing dev dependency group, not the production image.
