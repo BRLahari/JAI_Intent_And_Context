@@ -99,16 +99,23 @@ WORKDIR /app
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-editable --extra postgresql --no-group dev
 
-# Install the semantic stack into the same runtime virtual environment.
-# Keep every existing locked package at its installed version; fail rather than
-# silently upgrade shared Langflow dependencies.
+# Private semantic dependencies are enabled by the semantic Compose build.
+# Other existing JAI image builds do not need cross-repository credentials.
+ARG JAI_SEMANTIC_STACK=false
 COPY ./docker/semantic/requirements.txt /tmp/jai-semantic-requirements.txt
 COPY ./docker/semantic/check_imports.py /tmp/jai-semantic-check.py
+COPY ./docker/semantic/git-askpass.sh /tmp/jai-git-askpass.sh
 RUN --mount=type=cache,target=/root/.cache/uv \
-    /app/.venv/bin/python -c 'from importlib.metadata import distributions; print("\n".join(sorted({d.metadata["Name"]+"=="+d.version for d in distributions()})))' > /tmp/jai-existing-constraints.txt \
-    && uv pip install --python /app/.venv/bin/python --constraint /tmp/jai-existing-constraints.txt -r /tmp/jai-semantic-requirements.txt \
-    && uv pip check --python /app/.venv/bin/python \
-    && /app/.venv/bin/python /tmp/jai-semantic-check.py
+    --mount=type=secret,id=GIT_AUTH_TOKEN \
+    if [ "$JAI_SEMANTIC_STACK" = "true" ]; then \
+      test -s /run/secrets/GIT_AUTH_TOKEN && \
+      chmod 700 /tmp/jai-git-askpass.sh && \
+      export GIT_ASKPASS=/tmp/jai-git-askpass.sh GIT_TERMINAL_PROMPT=0 && \
+      /app/.venv/bin/python -c 'from importlib.metadata import distributions; print("\n".join(sorted({d.metadata["Name"]+"=="+d.version for d in distributions()})))' > /tmp/jai-existing-constraints.txt && \
+      uv pip install --python /app/.venv/bin/python --constraint /tmp/jai-existing-constraints.txt -r /tmp/jai-semantic-requirements.txt && \
+      uv pip check --python /app/.venv/bin/python && \
+      /app/.venv/bin/python /tmp/jai-semantic-check.py; \
+    fi
 
 ################################
 # RUNTIME

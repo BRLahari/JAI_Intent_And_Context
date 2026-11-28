@@ -2,16 +2,30 @@
 
 This adds the Python libraries to the full JAI image and provides an isolated Compose deployment for JAI, its application PostgreSQL database, Cube Core and Cube Store. The business PostgreSQL database and existing Neo4j remain external; no data migration or workflow replacement is performed.
 
+## Private source repositories
+
+| Component | Private source | Pinned revision |
+|---|---|---|
+| SQL Validator | https://github.com/Srujan-DiagonalMatrix/JAI-sqlvalidator | `c891883e936dbeae7fb8af84ec96d43ac4dcbda0` |
+| Result Inspector | https://github.com/Srujan-DiagonalMatrix/JAI-ResultInspector | `e08d1a800c8b759c84b820e420f5699392c53a98` |
+| SQL Generator and Cube Store | https://github.com/Srujan-DiagonalMatrix/JAI-SQLGen | `47c6d3b11cd35c76548291ecf1b8027e181076ff` |
+
+The Python distribution/import names remain unchanged. The semantic build installs the two Python packages directly from private Git revisions; Cube and Cube Store use source-build Dockerfiles from the same private repository revision. The Cube server uses the repository's development source-build Dockerfile (not the published npm-based Dockerfile), with production runtime settings in Compose. Its native post-install binaries may still be retrieved from upstream release assets; a fully private native build/publish pipeline remains a separate task. Do not use this stack in production until native compatibility and source provenance have been tested.
+
 ## First install
 From the repository root:
 1. Copy `docker/semantic/semantic.env.example` to `.env.semantic`.
 2. Set unique secrets (for example use `openssl rand -hex 32` for each) and the actual read-only business PostgreSQL connection. Use a Docker-reachable hostname, not localhost. Keep SSL enabled for remote databases; configure trusted CA material if needed.
-3. Run:
+3. In the build shell, export a read-only fine-grained GitHub token scoped to the three private repositories (Contents: read). Docker BuildKit uses it as a build secret; it is not passed to running services. Do not commit the token. Use a recent Docker Compose/Buildx version supporting Git contexts and build secrets.
+4. Run:
 ```sh
+read -rsp 'Private repository read token: ' GIT_AUTH_TOKEN; echo
+export GIT_AUTH_TOKEN
 docker compose --env-file .env.semantic -f compose.semantic.yaml up -d --build --wait
+unset GIT_AUTH_TOKEN
 docker compose --env-file .env.semantic -f compose.semantic.yaml ps
 ```
-For a published, semantic-enabled JAI image, set JAI_IMAGE in the env file, then use:
+For published private images, set JAI_IMAGE, JAI_CUBE_IMAGE and JAI_CUBESTORE_IMAGE to actual published registry references and authenticate to the registry. No GitHub source token is needed for a pull-only deployment. Then use:
 ```sh
 docker compose --env-file .env.semantic -f compose.semantic.yaml pull
 docker compose --env-file .env.semantic -f compose.semantic.yaml up -d --no-build --wait
@@ -25,7 +39,7 @@ docker compose --env-file .env.semantic -f compose.semantic.yaml exec jai python
 ```
 The supplied installation_check Cube model is a smoke-test model, not a business schema. Test authenticated /meta, /sql and /load before rollout. The JAI_CUBE_URL and JAI_CUBE_API_SECRET environment variables are reserved for the upcoming custom workflow component; existing workflows do not consume them yet.
 
-The full image retains the frozen workspace sync. Semantic packages are added afterward under constraints taken from the installed environment so dependency incompatibilities fail the build rather than change existing dependencies. New transitive dependencies are not yet fully locked; merge only after dependency resolution and image tests pass. Pytest is already in the existing development dependency group and should be installed for CI via uv sync --group dev, not required in the production image.
+The full image retains the frozen workspace sync. Only the semantic Compose build enables JAI_SEMANTIC_STACK; existing standard builds remain independent of private credentials. Semantic packages are added afterward under constraints taken from the installed environment so dependency incompatibilities fail the build rather than change existing dependencies. New transitive dependencies are not yet fully locked; merge only after dependency resolution and image tests pass. Pytest is already in the existing development dependency group and should be installed for CI via uv sync --group dev, not required in the production image.
 
 ## Scope
 This is deployment infrastructure only. Semantic Model Adapter, Cube query builder, SQL validation policies, independent result inspection and final-answer validation are separate development tasks. Business models require approved definitions and connection configuration. Do not replace existing workflows until tested. Existing single-container docker run commands cannot launch Cube; use the Compose bundle. Existing deployment files and volumes are untouched. Never run down -v on a stack containing data you need.

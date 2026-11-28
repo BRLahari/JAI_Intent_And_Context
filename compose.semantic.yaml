@@ -6,6 +6,10 @@ services:
     build:
       context: .
       dockerfile: docker/build_and_push.Dockerfile
+      args:
+        JAI_SEMANTIC_STACK: "true"
+      secrets:
+        - GIT_AUTH_TOKEN
     ports:
       - "${JAI_BIND_ADDRESS:-127.0.0.1}:${JAI_PORT:-7860}:7860"
     environment:
@@ -36,7 +40,14 @@ services:
       retries: 20
     restart: unless-stopped
   cube:
-    image: cubejs/cube:v1.8.34
+    image: ${JAI_CUBE_IMAGE:-jai-sqlgen:47c6d3b11c}
+    build:
+      context: https://github.com/Srujan-DiagonalMatrix/JAI-SQLGen.git#47c6d3b11cd35c76548291ecf1b8027e181076ff
+      dockerfile: packages/cubejs-docker/dev.Dockerfile
+      secrets:
+        - GIT_AUTH_TOKEN
+      args:
+        IMAGE_VERSION: 47c6d3b11c
     environment:
       CUBEJS_DEV_MODE: "false"
       NODE_ENV: production
@@ -62,7 +73,14 @@ services:
       start_period: 30s
     restart: unless-stopped
   cubestore:
-    image: cubejs/cubestore:v1.8.34
+    image: ${JAI_CUBESTORE_IMAGE:-jai-sqlgen-store:47c6d3b11c}
+    build:
+      context: https://github.com/Srujan-DiagonalMatrix/JAI-SQLGen.git#47c6d3b11cd35c76548291ecf1b8027e181076ff:rust
+      dockerfile: cubestore/Dockerfile
+      secrets:
+        - GIT_AUTH_TOKEN
+      args:
+        WITH_AVX2: "0"
     environment:
       CUBESTORE_REMOTE_DIR: /cube/data
     volumes:
@@ -72,3 +90,7 @@ volumes:
   jai-data:
   jai-postgres:
   cubestore-data:
+
+secrets:
+  GIT_AUTH_TOKEN:
+    environment: GIT_AUTH_TOKEN
