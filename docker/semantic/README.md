@@ -43,3 +43,13 @@ The full image retains the frozen workspace sync. Only the semantic Compose buil
 
 ## Scope
 This is deployment infrastructure only. Semantic Model Adapter, Cube query builder, SQL validation policies, independent result inspection and final-answer validation are separate development tasks. Business models require approved definitions and connection configuration. Do not replace existing workflows until tested. Existing single-container docker run commands cannot launch Cube; use the Compose bundle. Existing deployment files and volumes are untouched. Never run down -v on a stack containing data you need.
+
+## Central builds and image-only deployment
+
+The `Semantic stack images` workflow builds the full app (including private Python dependencies) and the two SQLGen images independently. It uses the existing JAI repository and GHCR, not another source repository. Configure a repository secret `JAI_SEMANTIC_REPO_TOKEN` with read access to all three private repositories. Give the JAI workflow write access to its GHCR packages and grant deployment users read access. Keep package visibility private.
+
+Select **app** for ordinary application changes, **sqlgen** when the pinned SQLGen revision changes, and **all** for the initial build. Manual workflow dispatch requires the workflow to be present on the default branch; feature branch testing can opt in to push builds using repository variables JAI_SEMANTIC_CI_ENABLED=true (app) and JAI_SEMANTIC_SQLGEN_CI_ENABLED=true (SQLGen; disable after the initial run). The workflow publishes commit-tagged Linux amd64 images; deployment should select tested digests or exact tags. ARM64 needs a separate validated build.
+
+The CI SQLGen build appends a native Rust build stage to the private source Dockerfile and replaces any downloaded native addon with the locally compiled artifact. It validates addon loading before publishing. Public build-tool and third-party dependency downloads still occur. This path has not yet been executed; compilation and authenticated API integration tests are mandatory before approval.
+
+Use the `langflow-deploy` feature branch for pull-only deployment. Existing archive workflows and standard Docker builds stay unchanged. The source-build compose file here is for maintainers only, not routine developer installs. Do not reuse immutable version tags for changed inputs; bump the pinned revision and test the entire release set.

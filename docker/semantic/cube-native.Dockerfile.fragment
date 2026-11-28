@@ -1,0 +1,15 @@
+
+# Compile the native addon from the same private source revision, not a release asset.
+FROM cubejs/rust-builder:trixie-llvm-22 AS jai_native
+WORKDIR /source
+COPY . .
+RUN apt-get update && apt-get install -y --no-install-recommends python3.13 libpython3.13-dev && rm -rf /var/lib/apt/lists/*
+WORKDIR /source/packages/cubejs-backend-native
+ENV PYO3_PYTHON=/usr/bin/python3.13
+RUN rustup toolchain install 1.100.0 --profile minimal && cargo +1.100.0 build --locked --release --features python --target-dir /native-target
+
+FROM final AS jai_private
+RUN rm -rf /cubejs/packages/cubejs-backend-native/native /cubejs/packages/cubejs-backend-native/index.node
+COPY --from=jai_native /native-target/release/libcubejs_native.so /cubejs/packages/cubejs-backend-native/index.node
+ENV NODE_ENV=production
+RUN node -e 'require("/cubejs/packages/cubejs-backend-native/index.node")'
