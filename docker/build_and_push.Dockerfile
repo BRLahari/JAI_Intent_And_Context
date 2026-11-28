@@ -117,11 +117,14 @@ RUN --mount=type=cache,target=/root/.cache/uv \
       chmod 700 /tmp/jai-git-askpass.sh; \
       export GIT_ASKPASS=/tmp/jai-git-askpass.sh GIT_TERMINAL_PROMPT=0; \
       echo "[2/5] Checking private Git access inside Docker"; \
-      for repo in JAI-sqlvalidator JAI-ResultInspector JAI-SQLGen; do \
-        if ! git -c credential.helper= ls-remote --exit-code "https://github.com/Srujan-DiagonalMatrix/Srujan-DiagonalMatrix/JAI.git" HEAD >/dev/null 2>&1; then \
-          echo "FAIL: Git access to Srujan-DiagonalMatrix/JAI. Check token permissions, network and Git authentication." >&2; exit 1; \
+      for private_url in \
+        https://github.com/Srujan-DiagonalMatrix/JAI-sqlvalidator.git \
+        https://github.com/Srujan-DiagonalMatrix/JAI-ResultInspector.git \
+        https://github.com/Srujan-DiagonalMatrix/JAI-SQLGen.git; do \
+        if ! git -c credential.helper= ls-remote --exit-code "$private_url" HEAD >/dev/null 2>&1; then \
+          echo "FAIL: Git access to $private_url. Check token permissions and network." >&2; exit 1; \
         fi; \
-        echo "PASS: Srujan-DiagonalMatrix/JAI"; \
+        echo "PASS: $private_url"; \
       done; \
       echo "[3/5] Capturing existing locked package versions"; \
       /app/.venv/bin/python -c 'from importlib.metadata import distributions; print("\n".join(sorted({d.metadata["Name"]+"=="+d.version for d in distributions()})))' > /tmp/jai-existing-constraints.txt; \

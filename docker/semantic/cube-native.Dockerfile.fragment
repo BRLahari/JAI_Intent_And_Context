@@ -3,6 +3,7 @@
 FROM cubejs/rust-builder:trixie-llvm-22 AS jai_native
 WORKDIR /source
 COPY . .
+RUN test -f /source/rust/cube/cubenativeutils/Cargo.toml && test -f /source/rust/cube/cubeorchestrator/Cargo.toml && test -f /source/rust/cube/cubesqlplanner/cubesqlplanner/Cargo.toml && test -f /source/rust/cubesql/cubesql/Cargo.toml
 RUN apt-get update && apt-get install -y --no-install-recommends python3.13 libpython3.13-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /source/packages/cubejs-backend-native
 ENV PYO3_PYTHON=/usr/bin/python3.13

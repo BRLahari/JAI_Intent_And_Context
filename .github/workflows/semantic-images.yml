@@ -73,7 +73,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        component: [cube, store]
+        component: ${{ fromJSON(github.event_name == 'push' && contains(github.event.head_commit.message, '[skip-store]') && '["cube"]' || '["cube","store"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -115,6 +115,11 @@ jobs:
           test "$(git -C private-sqlgen rev-parse HEAD)" = "$REVISION"
           if [[ "$COMPONENT" == cube ]]; then
             cat private-sqlgen/packages/cubejs-docker/dev.Dockerfile docker/semantic/cube-native.Dockerfile.fragment > private-sqlgen/JAI.Dockerfile
+            # Upstream root .dockerignore excludes most Rust crates; the native
+            # addon needs the full Rust source tree. Apply only to this build.
+            cp private-sqlgen/.dockerignore private-sqlgen/JAI.Dockerfile.dockerignore
+            printf '\n!rust/\n!rust/**\nrust/**/target/\n**/.git\n' >> private-sqlgen/JAI.Dockerfile.dockerignore
+            test -f private-sqlgen/rust/cube/cubenativeutils/Cargo.toml
             echo "context=private-sqlgen" >> "$GITHUB_OUTPUT"
             echo "file=private-sqlgen/JAI.Dockerfile" >> "$GITHUB_OUTPUT"
             echo "name=jai-sqlgen" >> "$GITHUB_OUTPUT"
