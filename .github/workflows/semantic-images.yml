@@ -28,13 +28,19 @@ env:
 jobs:
   app:
     if: ${{ (github.event_name == 'workflow_dispatch' && inputs.component != 'sqlgen') || (github.event_name == 'push' && vars.JAI_SEMANTIC_CI_ENABLED == 'true') }}
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Check Docker access
+        run: docker info >/dev/null
       - uses: docker/setup-buildx-action@v3
+        with:
+          name: jai-semantic-builder
+          keep-state: true
+          cleanup: false
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -50,8 +56,6 @@ jobs:
             GIT_AUTH_TOKEN=${{ secrets.JAI_SEMANTIC_REPO_TOKEN }}
           tags: ${{ env.REGISTRY }}/jai-app:${{ github.sha }}
           load: true
-          cache-from: type=gha,scope=jai-semantic-app
-          cache-to: type=gha,mode=min,scope=jai-semantic-app,ignore-error=true
       - name: Verify installed private packages and application imports
         run: |
           docker run --rm --entrypoint python "${REGISTRY}/jai-app:${GITHUB_SHA}" -c 'import sqlglot,great_expectations,langflow,pydantic,neo4j,yaml,psycopg,httpx'
@@ -60,7 +64,7 @@ jobs:
   sqlgen:
     # Cube is deliberately not rebuilt on ordinary JAI pushes.
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.component != 'app' || github.event_name == 'push' && vars.JAI_SEMANTIC_SQLGEN_CI_ENABLED == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 180
     strategy:
       fail-fast: false
@@ -84,7 +88,13 @@ jobs:
           token: ${{ secrets.JAI_SEMANTIC_REPO_TOKEN }}
           path: private-sqlgen
           persist-credentials: false
+      - name: Check Docker access
+        run: docker info >/dev/null
       - uses: docker/setup-buildx-action@v3
+        with:
+          name: jai-semantic-builder
+          keep-state: true
+          cleanup: false
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -122,8 +132,6 @@ jobs:
             org.opencontainers.image.revision=${{ steps.source.outputs.revision }}
           tags: ${{ env.REGISTRY }}/${{ steps.image.outputs.name }}:${{ steps.source.outputs.revision }}
           load: true
-          cache-from: type=gha,scope=jai-sqlgen-${{ matrix.component }}
-          cache-to: type=gha,mode=min,scope=jai-sqlgen-${{ matrix.component }},ignore-error=true
       - name: Smoke test and publish
         shell: bash
         env:
