@@ -130,6 +130,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
       /app/.venv/bin/python -c 'from importlib.metadata import distributions; print("\n".join(sorted({d.metadata["Name"]+"=="+d.version for d in distributions()})))' > /tmp/jai-existing-constraints.txt; \
       echo "PASS: existing package constraints captured"; \
       echo "[4/5] Resolving and installing private Python dependencies"; \
+      export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=submodule.sqlglot-integration-tests.update GIT_CONFIG_VALUE_0=none; \
       if ! uv pip install --python /app/.venv/bin/python --constraint /tmp/jai-existing-constraints.txt -r /tmp/jai-semantic-requirements.txt; then \
         echo "FAIL: semantic dependency installation. See resolver or package build error above." >&2; exit 1; \
       fi; \
