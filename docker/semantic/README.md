@@ -53,3 +53,5 @@ Select **app** for ordinary application changes, **sqlgen** when the pinned SQLG
 The CI SQLGen build appends a native Rust build stage to the private source Dockerfile and replaces any downloaded native addon with the locally compiled artifact. It validates addon loading before publishing. Public build-tool and third-party dependency downloads still occur. This path has not yet been executed; compilation and authenticated API integration tests are mandatory before approval.
 
 Use the `langflow-deploy` feature branch for pull-only deployment. Existing archive workflows and standard Docker builds stay unchanged. The source-build compose file here is for maintainers only, not routine developer installs. Do not reuse immutable version tags for changed inputs; bump the pinned revision and test the entire release set.
+
+Initial GHCR build enabled.
