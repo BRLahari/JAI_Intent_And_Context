@@ -2,7 +2,7 @@ name: JAI App image
 on:
   workflow_dispatch:
   push:
-    branches: [main-stage]
+    branches: [main-stage, feature/jai-semantic-stack-docker]
     paths:
       - 'src/**'
       - 'pyproject.toml'

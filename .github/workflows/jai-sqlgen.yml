@@ -93,7 +93,7 @@ jobs:
         shell: bash
         env:
           COMPONENT: ${{ env.BUILD_COMPONENT }}
-          IMAGE: ${{ env.REGISTRY }}/${{ steps.image.outputs.name }}:${{ steps.source.outputs.revision }}
+          IMAGE: ${{ env.REGISTRY }}/${{ steps.image.outputs.name }}:${{ steps.source.outputs.revision }}-${{ github.sha }}
         run: |
           set -euo pipefail
           if [[ "$COMPONENT" == cube ]]; then
