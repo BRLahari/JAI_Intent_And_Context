@@ -1,0 +1,208 @@
+name: JAI semantic migration regression
+on:
+  workflow_dispatch:
+  push:
+    branches: [main-stage, feature/jai-semantic-stack-docker]
+    paths:
+      - '.github/workflows/jai-semantic-regression.yml'
+      - 'src/backend/base/langflow/alembic/**'
+permissions:
+  contents: read
+env:
+  MIGRATION_DIR: src/backend/base/langflow/alembic/versions
+jobs:
+  revision-graph:
+    name: Validate Alembic revision graph
+    runs-on: [self-hosted, Linux, X64]
+    if: github.ref == 'refs/heads/main-stage' || github.ref == 'refs/heads/feature/jai-semantic-stack-docker'
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check Alembic revision graph has exactly one head
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from __future__ import annotations
+
+          import ast
+          import os
+          import pathlib
+          import sys
+          from collections import defaultdict
+          from typing import Any
+
+          migration_dir = pathlib.Path(os.environ["MIGRATION_DIR"])
+          errors: list[str] = []
+
+          def read_literal(node: ast.AST) -> Any:
+              if isinstance(node, ast.Constant):
+                  return node.value
+              if isinstance(node, ast.Tuple):
+                  return tuple(read_literal(item) for item in node.elts)
+              if isinstance(node, ast.List):
+                  return [read_literal(item) for item in node.elts]
+              raise ValueError(f"Unsupported literal expression: {ast.dump(node)}")
+
+          def assignment_value(tree: ast.Module, name: str, source: pathlib.Path) -> Any:
+              for node in tree.body:
+                  if isinstance(node, ast.Assign):
+                      for target in node.targets:
+                          if isinstance(target, ast.Name) and target.id == name:
+                              return read_literal(node.value)
+                  if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == name:
+                      if node.value is None:
+                          raise ValueError(f"{source}: {name} has no value")
+                      return read_literal(node.value)
+              raise ValueError(f"{source}: missing required assignment {name!r}")
+
+          def normalize_down_revisions(value: Any, source: pathlib.Path) -> tuple[str, ...]:
+              if value is None:
+                  return ()
+              if isinstance(value, str):
+                  return (value,) if value else ()
+              if isinstance(value, (tuple, list)):
+                  down_revisions: list[str] = []
+                  for item in value:
+                      if item is None or item == "":
+                          continue
+                      if not isinstance(item, str):
+                          raise ValueError(f"{source}: down_revision contains non-string value {item!r}")
+                      down_revisions.append(item)
+                  return tuple(down_revisions)
+              raise ValueError(f"{source}: unsupported down_revision value {value!r}")
+
+          if not migration_dir.is_dir():
+              print(f"❌ Migration directory not found: {migration_dir}")
+              sys.exit(1)
+
+          revisions: dict[str, dict[str, Any]] = {}
+          duplicate_revisions: dict[str, list[str]] = defaultdict(list)
+
+          for path in sorted(migration_dir.glob("*.py")):
+              if path.name == "__init__.py":
+                  continue
+              try:
+                  tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+                  revision = assignment_value(tree, "revision", path)
+                  down_revision_raw = assignment_value(tree, "down_revision", path)
+                  down_revisions = normalize_down_revisions(down_revision_raw, path)
+              except Exception as exc:  # noqa: BLE001 - this is a CI guard with actionable output
+                  errors.append(f"{path}: failed to parse revision metadata: {exc}")
+                  continue
+
+              if not isinstance(revision, str) or not revision:
+                  errors.append(f"{path}: revision must be a non-empty string")
+                  continue
+
+              duplicate_revisions[revision].append(str(path))
+              revisions[revision] = {
+                  "path": str(path),
+                  "down_revisions": down_revisions,
+              }
+
+          if not revisions:
+              errors.append(f"No Alembic revision files found under {migration_dir}")
+
+          for revision, paths in sorted(duplicate_revisions.items()):
+              if len(paths) > 1:
+                  errors.append(f"Duplicate Alembic revision {revision}: {paths}")
+
+          parent_refs: set[str] = set()
+          children_by_parent: dict[str, list[str]] = defaultdict(list)
+          for revision, meta in revisions.items():
+              for parent in meta["down_revisions"]:
+                  parent_refs.add(parent)
+                  children_by_parent[parent].append(revision)
+                  if parent not in revisions:
+                      errors.append(
+                          f"{meta['path']}: down_revision {parent!r} does not exist in {migration_dir}"
+                      )
+
+          heads = sorted(set(revisions) - parent_refs)
+          roots = sorted(revision for revision, meta in revisions.items() if not meta["down_revisions"])
+          merge_revisions = {
+              revision: meta["down_revisions"]
+              for revision, meta in sorted(revisions.items())
+              if len(meta["down_revisions"]) > 1
+          }
+
+          visiting: set[str] = set()
+          visited: set[str] = set()
+
+          def visit(revision: str, trail: list[str]) -> None:
+              if revision in visited:
+                  return
+              if revision in visiting:
+                  cycle = " -> ".join([*trail, revision])
+                  errors.append(f"Alembic revision cycle detected: {cycle}")
+                  return
+              visiting.add(revision)
+              for parent in revisions[revision]["down_revisions"]:
+                  if parent in revisions:
+                      visit(parent, [*trail, revision])
+              visiting.remove(revision)
+              visited.add(revision)
+
+          for revision in sorted(revisions):
+              visit(revision, [])
+
+          print("Alembic revision graph summary")
+          print(f"  Migration directory: {migration_dir}")
+          print(f"  Revision files: {len(revisions)}")
+          print(f"  Roots: {', '.join(roots) if roots else '(none)'}")
+          print(f"  Heads: {', '.join(heads) if heads else '(none)'}")
+          if merge_revisions:
+              print("  Merge revisions:")
+              for revision, parents in merge_revisions.items():
+                  print(f"    {revision} <- {', '.join(parents)}")
+
+          if len(heads) != 1:
+              errors.append(
+                  "Expected exactly one Alembic head, but found "
+                  f"{len(heads)}: {', '.join(heads) if heads else '(none)'}"
+              )
+              if len(heads) > 1:
+                  print("\nSuggested fix:")
+                  print(
+                      "  cd src/backend/base/langflow && "
+                      "alembic -c alembic.ini merge -m "
+                      "'merge alembic heads after branch merge' "
+                      + " ".join(heads)
+                  )
+                  print("\nThen commit the generated merge migration and rerun this workflow.")
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as summary:
+                  summary.write("## Alembic revision graph validation\n\n")
+                  summary.write(f"- Migration directory: `{migration_dir}`\n")
+                  summary.write(f"- Revision files: `{len(revisions)}`\n")
+                  summary.write(f"- Roots: `{', '.join(roots) if roots else '(none)'}`\n")
+                  summary.write(f"- Heads: `{', '.join(heads) if heads else '(none)'}`\n")
+                  summary.write(f"- Merge revisions: `{len(merge_revisions)}`\n")
+
+          if errors:
+              print("\n❌ Alembic revision graph validation failed:")
+              for error in errors:
+                  print(f"  - {error}")
+              sys.exit(1)
+
+          print("\n✅ Alembic revision graph is valid and has exactly one head.")
+          PY
+
+      - name: Guard against startup migration target bypass
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -R --line-number -E 'command\.upgrade\([^)]*["'"'"']heads["'"'"']' src/backend/base/langflow; then
+            echo "❌ Do not bypass Alembic multiple-head errors by changing command.upgrade(..., 'head') to 'heads'."
+            echo "Create an Alembic merge migration instead."
+            exit 1
+          fi
+          echo "✅ No startup migration target bypass detected."
