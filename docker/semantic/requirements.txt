@@ -1,0 +1,10 @@
+# Existing runtime versions are preserved by the Dockerfile constraints.
+# New packages are pinned where release compatibility has been reviewed.
+pydantic>=2.13,<3
+sqlglot @ git+https://github.com/Srujan-DiagonalMatrix/JAI-sqlvalidator.git@c891883e936dbeae7fb8af84ec96d43ac4dcbda0
+great-expectations[postgresql] @ git+https://github.com/Srujan-DiagonalMatrix/JAI-ResultInspector.git@e08d1a800c8b759c84b820e420f5699392c53a98
+neo4j>=5.26,<7
+PyYAML>=6,<7
+psycopg[binary]>=3.2,<4
+httpx>=0.28,<1
+# pytest belongs to the existing dev dependency group, not the production image.

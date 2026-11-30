@@ -1,0 +1,13 @@
+# MVP team ownership
+
+Nine developers: D1-D2 gateway/contracts; D3-D4 Cube models/Neo4j; D5 SQL validation and execution; D6 result validation; D7 shared Opik tracing; D8 workflow integration; D9 technical lead/QA. Assign named developers at team kickoff. Use one feature branch per ticket, review into main-stage only after the infrastructure PR is approved. No direct changes to third-party engines for adapters. Contract changes require gateway and QA review.
+
+Builds: app on main-stage changes to source/dependencies; Cube on its pinned revision or native Docker build changes; Store on its separate pinned revision. Engine revisions are explicit reviewed upgrades, not arbitrary commits in the upstream fork. Engine image tags include source revision and JAI build commit; reuse the previously validated tags until an approved release changes them. Manual builds are restricted to main-stage or the infrastructure feature branch. Do not run unreviewed PR code on the home-server runner.
+
+Regression gate: existing Master/Child workflow exports, benchmark inputs/expected outputs, authentication and tenant tests, migration graph, SQL safety and result validation, runtime smoke checks. A passing contract test or smoke check is not proof of existing workflow parity. Record results before merging. No workflow implementation is included in these contracts.
+
+## Local developer and release gates
+
+Use the deployment feature branch's semantic/dev.sh for local backend reload and the existing Vite frontend. Use the approved image set, not arbitrary feature-branch Docker builds. The existing Alembic check is also reproduced on the trusted home runner; it does not alter migrations or bypass checks. For existing workflow regression tests, prepare actual QA Master/Child flow IDs, API payloads and independently verified expected response paths. Store fixtures outside Git if they contain business data. Run `JAI_QA_URL=... python3 docker/semantic/run_workflow_regression.py /path/to/approved-fixtures.json --confirm-read-only-qa` after setting JAI_QA_API_KEY securely. This runner tests exact JSON values and is not yet a full business accuracy suite. Do not run write/action flows. Login and tenant isolation must be separately exercised.
+
+QA: provision a separate reviewed deployment checkout on the home server and set JAI_QA_DEPLOY_DIR (absolute path) in GitHub Actions variables. Configure QA environment approval if available. The JAI QA release workflow accepts explicit approved image refs and checkout SHA, only on main-stage. Workflow dispatch requires the workflow on the default branch; until then use the deployment script manually. Do not merge until migration, regression and release smoke tests pass. No automatic DB rollback is attempted.

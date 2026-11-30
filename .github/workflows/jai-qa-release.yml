@@ -1,0 +1,55 @@
+name: JAI QA release
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: Approved full JAI App image reference
+        required: true
+        type: string
+      cube:
+        description: Approved full Cube image reference
+        required: true
+        type: string
+      store:
+        description: Approved full Cube Store image reference
+        required: true
+        type: string
+      deploy_sha:
+        description: Approved langflow-deploy checkout commit SHA on home server
+        required: true
+        type: string
+permissions:
+  contents: read
+  packages: read
+concurrency:
+  group: jai-qa-release
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main-stage'
+    runs-on: [self-hosted, Linux, X64]
+    environment: qa
+    timeout-minutes: 30
+    steps:
+      - name: Deploy reviewed release to isolated QA
+        shell: bash
+        env:
+          DEPLOY_DIR: ${{ vars.JAI_QA_DEPLOY_DIR }}
+          DEPLOY_SHA: ${{ inputs.deploy_sha }}
+          APP_IMAGE: ${{ inputs.app }}
+          CUBE_IMAGE: ${{ inputs.cube }}
+          STORE_IMAGE: ${{ inputs.store }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          [[ "$DEPLOY_DIR" = /* && -d "$DEPLOY_DIR" ]]
+          [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$(git -C "$DEPLOY_DIR" rev-parse HEAD)" == "$DEPLOY_SHA" ]]
+          [[ -z "$(git -C "$DEPLOY_DIR" status --porcelain --untracked-files=no)" ]]
+          cd "$DEPLOY_DIR"
+          # Keep runner credentials separate from the interactive account.
+          export DOCKER_CONFIG="$(mktemp -d)"
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          unset GHCR_TOKEN
+          bash semantic/qa-release.sh deploy "$APP_IMAGE" "$CUBE_IMAGE" "$STORE_IMAGE"

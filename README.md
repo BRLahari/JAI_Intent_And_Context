@@ -38,6 +38,10 @@ docker run --rm -it -p 7860:7860   -v jai-data:/app/.langflow   --name langflow-
 
 > Data generated in JAI is persisted in the `jai-data` Docker volume.
 
+### Semantic stack (Cube Core)
+
+For the Iteration 1 semantic-enabled Docker Compose deployment, see [Semantic stack installation](docker/semantic/README.md). This starts Cube alongside JAI; business database credentials are required.
+
 ## 🧑‍💻 Run from source (clone + env + start backend/frontend)
 
 If you want to develop locally or customize JAI deeply, use the repository source.

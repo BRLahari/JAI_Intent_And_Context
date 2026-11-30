@@ -1,0 +1,96 @@
+# JAI semantic infrastructure. Existing deployment configurations are unchanged.
+# Start with: docker compose --env-file .env.semantic -f compose.semantic.yaml up -d --build
+services:
+  jai:
+    image: ${JAI_IMAGE:-langflow-custom:semantic}
+    build:
+      context: .
+      dockerfile: docker/build_and_push.Dockerfile
+      args:
+        JAI_SEMANTIC_STACK: "true"
+      secrets:
+        - GIT_AUTH_TOKEN
+    ports:
+      - "${JAI_BIND_ADDRESS:-127.0.0.1}:${JAI_PORT:-7860}:7860"
+    environment:
+      LANGFLOW_DATABASE_URL: postgresql://langflow:${JAI_POSTGRES_PASSWORD:?Set JAI_POSTGRES_PASSWORD}@postgres:5432/langflow
+      LANGFLOW_CONFIG_DIR: /app/langflow
+      JAI_CUBE_URL: http://cube:4000/cubejs-api/v1
+      JAI_CUBE_API_SECRET: ${CUBEJS_API_SECRET:?Set CUBEJS_API_SECRET}
+    volumes:
+      - jai-data:/app/langflow
+    depends_on:
+      postgres:
+        condition: service_healthy
+      cube:
+        condition: service_healthy
+    restart: unless-stopped
+  postgres:
+    image: postgres:16-trixie
+    environment:
+      POSTGRES_USER: langflow
+      POSTGRES_PASSWORD: ${JAI_POSTGRES_PASSWORD:?Set JAI_POSTGRES_PASSWORD}
+      POSTGRES_DB: langflow
+    volumes:
+      - jai-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U langflow -d langflow"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+  cube:
+    image: ${JAI_CUBE_IMAGE:-jai-sqlgen:47c6d3b11c}
+    build:
+      context: https://github.com/Srujan-DiagonalMatrix/JAI-SQLGen.git#47c6d3b11cd35c76548291ecf1b8027e181076ff
+      dockerfile: packages/cubejs-docker/dev.Dockerfile
+      secrets:
+        - GIT_AUTH_TOKEN
+      args:
+        IMAGE_VERSION: 47c6d3b11c
+    environment:
+      CUBEJS_DEV_MODE: "false"
+      NODE_ENV: production
+      CUBEJS_API_SECRET: ${CUBEJS_API_SECRET:?Set CUBEJS_API_SECRET}
+      CUBEJS_DB_TYPE: postgres
+      CUBEJS_DB_HOST: ${CUBEJS_DB_HOST:?Set business database host}
+      CUBEJS_DB_PORT: ${CUBEJS_DB_PORT:-5432}
+      CUBEJS_DB_NAME: ${CUBEJS_DB_NAME:?Set business database name}
+      CUBEJS_DB_USER: ${CUBEJS_DB_USER:?Set read-only business database user}
+      CUBEJS_DB_PASS: ${CUBEJS_DB_PASS:?Set business database password}
+      CUBEJS_DB_SSL: ${CUBEJS_DB_SSL:-true}
+      CUBEJS_CUBESTORE_HOST: cubestore
+      CUBEJS_REFRESH_WORKER: "false"
+    volumes:
+      - ./docker/semantic/cube:/cube/conf:ro
+    depends_on:
+      - cubestore
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/readyz').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    restart: unless-stopped
+  cubestore:
+    image: ${JAI_CUBESTORE_IMAGE:-jai-sqlgen-store:47c6d3b11c}
+    build:
+      context: https://github.com/Srujan-DiagonalMatrix/JAI-SQLGen.git#47c6d3b11cd35c76548291ecf1b8027e181076ff:rust
+      dockerfile: cubestore/Dockerfile
+      secrets:
+        - GIT_AUTH_TOKEN
+      args:
+        WITH_AVX2: "0"
+    environment:
+      CUBESTORE_REMOTE_DIR: /cube/data
+    volumes:
+      - cubestore-data:/cube/data
+    restart: unless-stopped
+volumes:
+  jai-data:
+  jai-postgres:
+  cubestore-data:
+
+secrets:
+  GIT_AUTH_TOKEN:
+    environment: GIT_AUTH_TOKEN

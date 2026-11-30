@@ -298,3 +298,6 @@ tmp_toolguard/
 #whitesource
 whitesource/
 /.codex
+
+# Local semantic deployment credentials
+.env.semantic

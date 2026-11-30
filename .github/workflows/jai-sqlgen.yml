@@ -1,0 +1,105 @@
+name: JAI SQLGen image
+on:
+  workflow_dispatch:
+  push:
+    branches: [main-stage]
+    paths:
+      - 'docker/semantic/sqlgen.revision'
+      - 'docker/semantic/cube-native.Dockerfile.fragment'
+      - '.github/workflows/jai-sqlgen.yml'
+permissions:
+  contents: read
+  packages: write
+concurrency:
+  group: jai-sqlgen-image-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  REGISTRY: ghcr.io/srujan-diagonalmatrix
+jobs:
+  build:
+    if: ${{ (github.ref == 'refs/heads/main-stage' || github.ref == 'refs/heads/feature/jai-semantic-stack-docker') && (github.event_name == 'workflow_dispatch' || vars.JAI_SEMANTIC_SQLGEN_CI_ENABLED == 'true') }}
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 180
+    env:
+      BUILD_COMPONENT: cube
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read pinned SQLGen revision
+        id: source
+        shell: bash
+        run: |
+          revision=$(cat docker/semantic/sqlgen.revision)
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: Srujan-DiagonalMatrix/JAI-SQLGen
+          ref: ${{ steps.source.outputs.revision }}
+          token: ${{ secrets.JAI_SEMANTIC_REPO_TOKEN }}
+          path: private-sqlgen
+          persist-credentials: false
+      - name: Check Docker access
+        run: docker info >/dev/null
+      - uses: docker/setup-buildx-action@v3
+        with:
+          name: jai-semantic-builder
+          keep-state: true
+          cleanup: false
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Select image and source build
+        id: image
+        shell: bash
+        env:
+          COMPONENT: ${{ env.BUILD_COMPONENT }}
+          REVISION: ${{ steps.source.outputs.revision }}
+        run: |
+          set -euo pipefail
+          test "$(git -C private-sqlgen rev-parse HEAD)" = "$REVISION"
+          if [[ "$COMPONENT" == cube ]]; then
+            cat private-sqlgen/packages/cubejs-docker/dev.Dockerfile docker/semantic/cube-native.Dockerfile.fragment > private-sqlgen/JAI.Dockerfile
+            # Upstream root .dockerignore excludes most Rust crates; the native
+            # addon needs the full Rust source tree. Apply only to this build.
+            cp private-sqlgen/.dockerignore private-sqlgen/JAI.Dockerfile.dockerignore
+            printf '\n!rust/\n!rust/**\nrust/**/target/\n**/.git\n' >> private-sqlgen/JAI.Dockerfile.dockerignore
+            test -f private-sqlgen/rust/cube/cubenativeutils/Cargo.toml
+            echo "context=private-sqlgen" >> "$GITHUB_OUTPUT"
+            echo "file=private-sqlgen/JAI.Dockerfile" >> "$GITHUB_OUTPUT"
+            echo "name=jai-sqlgen" >> "$GITHUB_OUTPUT"
+          else
+            echo "context=private-sqlgen/rust" >> "$GITHUB_OUTPUT"
+            echo "file=private-sqlgen/rust/cubestore/Dockerfile" >> "$GITHUB_OUTPUT"
+            echo "name=jai-sqlgen-store" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build private SQLGen image
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ steps.image.outputs.context }}
+          file: ${{ steps.image.outputs.file }}
+          build-args: |
+            IMAGE_VERSION=${{ steps.source.outputs.revision }}
+            WITH_AVX2=0
+          labels: |
+            org.opencontainers.image.source=https://github.com/Srujan-DiagonalMatrix/JAI-SQLGen
+            org.opencontainers.image.revision=${{ steps.source.outputs.revision }}
+          tags: ${{ env.REGISTRY }}/${{ steps.image.outputs.name }}:${{ steps.source.outputs.revision }}-${{ github.sha }}
+          load: true
+      - name: Smoke test and publish
+        shell: bash
+        env:
+          COMPONENT: ${{ env.BUILD_COMPONENT }}
+          IMAGE: ${{ env.REGISTRY }}/${{ steps.image.outputs.name }}:${{ steps.source.outputs.revision }}-${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$COMPONENT" == cube ]]; then
+            docker run --rm --entrypoint node "$IMAGE" -e 'require("/cubejs/packages/cubejs-backend-native/index.node"); console.log("private native addon loaded")'
+          else
+            docker run --rm --entrypoint sh "$IMAGE" -c 'test -x /cube/cubestored'
+          fi
+          docker push "$IMAGE"
+          echo "$IMAGE" >> "$GITHUB_STEP_SUMMARY"

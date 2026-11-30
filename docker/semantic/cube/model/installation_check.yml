@@ -1,0 +1,12 @@
+# Infrastructure smoke model only. Not a business metric or production model.
+cubes:
+  - name: installation_check
+    sql: SELECT 1 AS id
+    measures:
+      - name: count
+        type: count
+    dimensions:
+      - name: id
+        sql: id
+        type: number
+        primary_key: true

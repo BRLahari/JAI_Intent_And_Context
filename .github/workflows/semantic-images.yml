@@ -1,0 +1,68 @@
+name: JAI App image
+on:
+  workflow_dispatch:
+  push:
+    branches: [main-stage, feature/jai-semantic-stack-docker]
+    paths:
+      - 'src/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'README.md'
+      - 'docker/build_and_push.Dockerfile'
+      - 'docker/semantic/requirements.txt'
+      - 'docker/semantic/check_imports.py'
+      - 'docker/semantic/check_repo_access.py'
+      - 'docker/semantic/git-askpass.sh'
+      - 'docker/semantic/tests/**'
+      - '.github/workflows/semantic-images.yml'
+permissions:
+  contents: read
+  packages: write
+concurrency:
+  group: jai-app-image-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  REGISTRY: ghcr.io/srujan-diagonalmatrix
+jobs:
+  build:
+    if: ${{ (github.ref == 'refs/heads/main-stage' || github.ref == 'refs/heads/feature/jai-semantic-stack-docker') && (github.event_name == 'workflow_dispatch' || vars.JAI_SEMANTIC_CI_ENABLED == 'true') }}
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check private repository permissions before build
+        env:
+          JAI_REPO_TOKEN: ${{ secrets.JAI_SEMANTIC_REPO_TOKEN }}
+        run: python3 docker/semantic/check_repo_access.py
+      - name: Check Docker access
+        run: docker info >/dev/null
+      - uses: docker/setup-buildx-action@v3
+        with:
+          name: jai-semantic-builder
+          keep-state: true
+          cleanup: false
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and load application
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/build_and_push.Dockerfile
+          build-args: JAI_SEMANTIC_STACK=true
+          secrets: |
+            GIT_AUTH_TOKEN=${{ secrets.JAI_SEMANTIC_REPO_TOKEN }}
+          tags: ${{ env.REGISTRY }}/jai-app:${{ github.sha }}
+          load: true
+      - name: Test gateway contracts in built image
+        run: |
+          docker run --rm --entrypoint python -v "$PWD/docker/semantic/tests:/tests:ro" "${REGISTRY}/jai-app:${GITHUB_SHA}" -m unittest discover -s /tests -v
+      - name: Verify installed private packages and application imports
+        run: |
+          docker run --rm --entrypoint python "${REGISTRY}/jai-app:${GITHUB_SHA}" -c 'import sqlglot,great_expectations,langflow,pydantic,neo4j,yaml,psycopg,httpx'
+          docker push "${REGISTRY}/jai-app:${GITHUB_SHA}"
+          echo "JAI_IMAGE=${REGISTRY}/jai-app:${GITHUB_SHA}" >> "$GITHUB_STEP_SUMMARY"

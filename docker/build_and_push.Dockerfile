@@ -99,6 +99,52 @@ WORKDIR /app
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-editable --extra postgresql --no-group dev
 
+# Private semantic dependencies are enabled by the semantic Compose build.
+# Other existing JAI image builds do not need cross-repository credentials.
+ARG JAI_SEMANTIC_STACK=false
+COPY ./docker/semantic/requirements.txt /tmp/jai-semantic-requirements.txt
+COPY ./docker/semantic/check_imports.py /tmp/jai-semantic-check.py
+COPY ./docker/semantic/git-askpass.sh /tmp/jai-git-askpass.sh
+RUN --mount=type=cache,target=/root/.cache/uv \
+    --mount=type=secret,id=GIT_AUTH_TOKEN \
+    if [ "$JAI_SEMANTIC_STACK" = "true" ]; then \
+      set -eu; \
+      echo "[1/5] Checking BuildKit private repository token"; \
+      if [ ! -s /run/secrets/GIT_AUTH_TOKEN ]; then \
+        echo "FAIL: BuildKit secret GIT_AUTH_TOKEN is missing or empty. Check JAI_SEMANTIC_REPO_TOKEN in GitHub Actions." >&2; exit 1; \
+      fi; \
+      echo "PASS: BuildKit secret is present"; \
+      chmod 700 /tmp/jai-git-askpass.sh; \
+      export GIT_ASKPASS=/tmp/jai-git-askpass.sh GIT_TERMINAL_PROMPT=0; \
+      echo "[2/5] Checking private Git access inside Docker"; \
+      for private_url in \
+        https://github.com/Srujan-DiagonalMatrix/JAI-sqlvalidator.git \
+        https://github.com/Srujan-DiagonalMatrix/JAI-ResultInspector.git \
+        https://github.com/Srujan-DiagonalMatrix/JAI-SQLGen.git; do \
+        if ! git -c credential.helper= ls-remote --exit-code "$private_url" HEAD >/dev/null 2>&1; then \
+          echo "FAIL: Git access to $private_url. Check token permissions and network." >&2; exit 1; \
+        fi; \
+        echo "PASS: $private_url"; \
+      done; \
+      echo "[3/5] Capturing existing locked package versions"; \
+      /app/.venv/bin/python -c 'from importlib.metadata import distributions; print("\n".join(sorted({d.metadata["Name"]+"=="+d.version for d in distributions()})))' > /tmp/jai-existing-constraints.txt; \
+      echo "PASS: existing package constraints captured"; \
+      echo "[4/5] Resolving and installing private Python dependencies"; \
+      export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=submodule.sqlglot-integration-tests.update GIT_CONFIG_VALUE_0=none; \
+      if ! uv pip install --python /app/.venv/bin/python --constraint /tmp/jai-existing-constraints.txt -r /tmp/jai-semantic-requirements.txt; then \
+        echo "FAIL: semantic dependency installation. See resolver or package build error above." >&2; exit 1; \
+      fi; \
+      echo "PASS: semantic dependencies installed"; \
+      echo "[5/5] Checking dependencies, imports and source provenance"; \
+      if ! uv pip check --python /app/.venv/bin/python; then \
+        echo "FAIL: installed dependency compatibility" >&2; exit 1; \
+      fi; \
+      if ! /app/.venv/bin/python /tmp/jai-semantic-check.py; then \
+        echo "FAIL: semantic package import or source provenance validation" >&2; exit 1; \
+      fi; \
+      echo "PASS: semantic stack validation completed"; \
+    fi
+
 ################################
 # RUNTIME
 # Setup user, utilities and copy the virtual environment only
