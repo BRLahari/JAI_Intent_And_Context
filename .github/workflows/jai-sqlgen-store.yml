@@ -76,7 +76,7 @@ jobs:
             echo "name=jai-sqlgen-store" >> "$GITHUB_OUTPUT"
           fi
       - name: Build private SQLGen image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: ${{ steps.image.outputs.context }}
           file: ${{ steps.image.outputs.file }}
